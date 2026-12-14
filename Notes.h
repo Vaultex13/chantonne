@@ -6,7 +6,7 @@
 
 namespace h2m {
 
-struct Note  { double start, end; float pitch, level; };   // secondes, pitch MIDI non arrondi
+struct Note  { double start, end; float pitch, level; int manual = -1; };   // secondes ; manual : hauteur fixee a la souris
 struct Event { double start, end; int pitch, velocity; };  // en temps (noires)
 
 enum Correction { off = 0, medium = 1, hard = 2 };
@@ -38,7 +38,9 @@ inline float yin(const float* x, int window, int minTau, int maxTau)
         const float shift = std::abs(den) > 1.0e-9f ? 0.5f * (a - c) / den : 0.0f;
         return (float) tau + shift;   // periode en echantillons
     }
-    return 0.0f;
+    // Voix soufflee ou bruitee : on accepte le meilleur creux s'il reste net.
+    const int best = (int) (std::min_element(d.begin() + minTau, d.begin() + maxTau) - d.begin());
+    return d[(size_t) best] < 0.35f ? (float) best : 0.0f;
 }
 
 inline std::vector<Note> detect(const float* audio, int numSamples, double sampleRate)
@@ -54,6 +56,12 @@ inline std::vector<Note> detect(const float* audio, int numSamples, double sampl
         x[i] = s / (float) factor;
     }
 
+    // Le seuil de silence suit le volume de la prise (micro faible ou fort).
+    float maxAbs = 0.0f;
+    for (float v : x) maxAbs = std::max(maxAbs, std::abs(v));
+    if (maxAbs > 0.005f)
+        for (auto& v : x) v *= 0.5f / maxAbs;
+
     const int window = (int) (rate * 0.040), hop = (int) (rate * 0.010);
     const int minTau = (int) (rate / 1000.0), maxTau = (int) (rate / 65.0);
     const double hopSec = hop / rate;
@@ -65,7 +73,7 @@ inline std::vector<Note> detect(const float* audio, int numSamples, double sampl
         for (int i = 0; i < window; ++i) e += (double) x[(size_t) (pos + i)] * x[(size_t) (pos + i)];
         const float rms = (float) std::sqrt(e / window);
         float p = -1.0f;
-        if (rms > 0.008f)
+        if (rms > 0.02f)
         {
             const float period = yin(x.data() + pos, window, minTau, maxTau);
             if (period > 0.0f) p = (float) (69.0 + 12.0 * std::log2(rate / period / 440.0));
@@ -96,7 +104,17 @@ inline std::vector<Note> detect(const float* audio, int numSamples, double sampl
     {
         const double start = first * hopSec + offset, end = (last + 1) * hopSec + offset;
         if (! current.empty() && end - start >= 0.08)
-            notes.push_back({ start, end, median(current), peak });
+            {
+            const size_t n = current.size();
+            const std::vector<float> core(current.begin() + (long) (n / 4), current.end() - (long) (n / 10));
+            // Moyenne sans les extremes : stable avec le vibrato.
+            std::vector<float> sorted = core;
+            std::sort(sorted.begin(), sorted.end());
+            const size_t cut = sorted.size() / 10;
+            double sum = 0.0;
+            for (size_t k = cut; k < sorted.size() - cut; ++k) sum += sorted[k];
+            notes.push_back({ start, end, (float) (sum / (double) (sorted.size() - 2 * cut)), peak });
+        }
         current.clear();
         peak = 0.0f; low = 1.0e9f; away = 0; gap = 0;
     };
@@ -113,7 +131,9 @@ inline std::vector<Note> detect(const float* audio, int numSamples, double sampl
         if (current.empty()) first = i;
         else
         {
-            const bool moved = std::abs(p - median(current)) > 0.7f;
+            const size_t recent = std::min(current.size(), (size_t) 30);
+            const float centre = median(std::vector<float>(current.end() - (long) recent, current.end()));
+            const bool moved = std::abs(p - centre) > 0.8f;
             away = moved ? away + 1 : 0;
             low = std::min(low, level[i]);
             const bool newSyllable = low < 0.45f * peak && level[i] > 1.8f * low;   // "la la la"
@@ -140,6 +160,66 @@ inline std::vector<Note> detect(const float* audio, int numSamples, double sampl
         last = i;
     }
     close();
+
+    // Gros vibrato : des morceaux courts qui montent et redescendent forment une seule note.
+    for (size_t i = 0; i < notes.size(); ++i)
+    {
+        double lo = notes[i].pitch, hi = lo, sum = lo * (notes[i].end - notes[i].start), weight = notes[i].end - notes[i].start;
+        size_t j = i + 1;
+        int turns = 0;
+        float direction = 0.0f;
+        for (; j < notes.size(); ++j)
+        {
+            const auto& n = notes[j];
+            const double length = n.end - n.start, before = notes[j - 1].end - notes[j - 1].start;
+            if (n.start - notes[j - 1].end > 0.03 || (length > 0.17 && before > 0.17)
+                || std::max(hi, (double) n.pitch) - std::min(lo, (double) n.pitch) > 1.7) break;
+            const float step = n.pitch - notes[j - 1].pitch;
+            if (step * direction < 0) ++turns;
+            if (step != 0) direction = step;
+            lo = std::min(lo, (double) n.pitch); hi = std::max(hi, (double) n.pitch);
+            sum += n.pitch * length; weight += length;
+        }
+        if (turns >= 2)
+        {
+            notes[i].end = notes[j - 1].end;
+            notes[i].pitch = (float) (sum / weight);
+            notes.erase(notes.begin() + (long) i + 1, notes.begin() + (long) j);
+        }
+    }
+
+    // Retire les petits glissements entre deux notes et corrige les sauts d'octave brefs.
+    for (size_t i = 0; i < notes.size();)
+    {
+        const double length = notes[i].end - notes[i].start;
+        const bool prev = i > 0 && notes[i].start - notes[i - 1].end < 0.05;
+        const bool next = i + 1 < notes.size() && notes[i + 1].start - notes[i].end < 0.05;
+        if (length < 0.13 && next && (! prev || (notes[i].pitch - notes[i - 1].pitch) * (notes[i + 1].pitch - notes[i].pitch) > 0))
+        {
+            notes[i + 1].start = notes[i].start;
+            notes.erase(notes.begin() + (long) i);
+            continue;
+        }
+        if (length < 0.2 && prev && std::abs(std::abs(notes[i].pitch - notes[i - 1].pitch) - 12.0f) < 0.7f)
+            notes[i].pitch += notes[i - 1].pitch > notes[i].pitch ? 12.0f : -12.0f;
+        ++i;
+    }
+
+    // Si tout est chante un peu haut ou un peu bas de la meme facon, on recale l'ensemble.
+    if (notes.size() >= 3)
+    {
+        double cx = 0.0, cy = 0.0, total = 0.0;
+        for (auto& n : notes)
+        {
+            const double w = n.end - n.start, angle = 2.0 * 3.14159265358979 * (n.pitch - std::floor(n.pitch));
+            cx += w * std::cos(angle); cy += w * std::sin(angle); total += w;
+        }
+        if (std::hypot(cx, cy) > 0.7 * total)
+        {
+            const float detune = (float) (std::atan2(cy, cx) / (2.0 * 3.14159265358979));
+            for (auto& n : notes) n.pitch -= detune;
+        }
+    }
     return notes;
 }
 
@@ -187,7 +267,8 @@ inline std::vector<Event> arrange(const std::vector<Note>& notes, double bpm, do
             e += (qe - e) * strength;
         }
         const int velocity = std::max(1, std::min(127, (int) std::lround(50 + 70 * n.level / loudest)));
-        const int p = std::max(0, std::min(127, correct(n.pitch, n.end - n.start, key, minor, mode)));
+        const int p = std::max(0, std::min(127, n.manual >= 0 ? n.manual
+                                               : correct(n.pitch, n.end - n.start, key, minor, mode)));
         if (! out.empty() && out.back().end > s)
         {
             if (s - out.back().start > 1.0e-6) out.back().end = s;

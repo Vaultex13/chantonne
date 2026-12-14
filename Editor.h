@@ -315,6 +315,33 @@ public:
 
     ~Editor() override { setLookAndFeel(nullptr); }
 
+    // Correction a la souris : glisser une note de haut en bas, double-clic pour la supprimer.
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        grabbed = noteAt(e.position);
+        if (grabbed >= 0) grabbedPitch = shown[(size_t) grabbed].target;
+        frozenRowH = rowHeight;
+    }
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (grabbed < 0 || grabbed >= (int) proc.notes.size() || std::abs(e.getDistanceFromDragStartY()) < 4) return;
+        const int pitch = juce::jlimit(0, 127, grabbedPitch - juce::roundToInt((float) e.getDistanceFromDragStartY() / frozenRowH));
+        if (proc.notes[(size_t) grabbed].manual != pitch)
+        {
+            proc.notes[(size_t) grabbed].manual = pitch;
+            proc.publish();
+        }
+    }
+    void mouseUp(const juce::MouseEvent&) override { grabbed = -1; }
+    void mouseDoubleClick(const juce::MouseEvent& e) override
+    {
+        const int i = noteAt(e.position);
+        grabbed = -1;
+        if (i < 0 || i >= (int) proc.notes.size()) return;
+        proc.notes.erase(proc.notes.begin() + i);
+        refresh();
+    }
+
     void resized() override
     {
         themes.setBounds(getWidth() - 176, 12, 164, 28);
@@ -364,6 +391,14 @@ public:
 private:
     struct Particle { float x, y, size; };
     struct View { float start, end, pitch, born; int target; };
+
+    int noteAt(juce::Point<float> p) const
+    {
+        if (proc.isRecording()) return -1;
+        for (size_t i = 0; i < boxes.size() && i < shown.size(); ++i)
+            if (boxes[i].expanded(2.0f, 4.0f).contains(p)) return (int) i;
+        return -1;
+    }
 
     void paintBackground(juce::Graphics& g)
     {
@@ -481,8 +516,13 @@ private:
         int low = 127, high = 0;
         float total = 4.0f;
         for (auto& v : shown) { low = juce::jmin(low, v.target); high = juce::jmax(high, v.target); total = juce::jmax(total, v.end); }
-        const float rowH = juce::jmin(26.0f, r.getHeight() / (float) (high - low + 3));
-        const float middle = (float) (high + low) * 0.5f;
+        float rowH = juce::jmin(26.0f, r.getHeight() / (float) (high - low + 3));
+        float middle = (float) (high + low) * 0.5f;
+        // Pendant qu'on tire une note, l'echelle ne bouge pas.
+        if (grabbed >= 0) { rowH = frozenRowH; middle = frozenMiddle; }
+        rowHeight = rowH;
+        frozenMiddle = middle;
+        boxes.clear();
         const float beatW = r.getWidth() / total;
 
         g.setColour(t.text.withAlpha(0.09f));
@@ -496,6 +536,7 @@ private:
             const bool playing = head >= v.start && head < v.end;
             juce::Rectangle<float> n(r.getX() + v.start * beatW, r.getCentreY() - (v.pitch - middle) * rowH - rowH * 0.5f,
                                      juce::jmax(3.0f, (v.end - v.start) * beatW - 2.0f) * grow, rowH - 1.0f);
+            boxes.push_back(n);
             if (playing)
             {
                 g.setColour(t.accent2.withAlpha(0.35f));
@@ -509,6 +550,10 @@ private:
                 g.drawText(noteName(v.target), n, juce::Justification::centred);
             }
         }
+        g.setColour(t.text.withAlpha(0.55f));
+        g.setFont(12.0f);
+        g.drawText(utf("Glisse une note pour la corriger, double-clic pour la supprimer"),
+                   roll.reduced(12, 6), juce::Justification::bottomRight);
         if (head >= 0)
         {
             g.setColour(t.text);
@@ -566,6 +611,7 @@ private:
         listen.setButtonText(utf(proc.isPreviewing() ? "\xe2\x96\xa0  Arr\xc3\xaater" : "\xe2\x96\xb6  \xc3\x89""couter"));
         listen.setToggleState(proc.isPreviewing(), juce::dontSendNotification);
         drag.ready = has;
+        listen.setEnabled(has);   // aussi apres une prise recue du telephone
         record.repaint();
         drag.repaint();
         if (panel.isVisible()) panel.repaint();
@@ -584,6 +630,9 @@ private:
     juce::Rectangle<int> roll;
     std::vector<View> shown;
     std::vector<float> trail;
+    std::vector<juce::Rectangle<float>> boxes;
+    int grabbed = -1, grabbedPitch = 60;
+    float rowHeight = 20.0f, frozenRowH = 20.0f, frozenMiddle = 60.0f;
     Particle particles[34] {};
     float time = 0.0f;
 };

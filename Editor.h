@@ -1,0 +1,589 @@
+// Interface animee de Chantonne. Incluse par Plugin.cpp apres la classe Processor.
+#pragma once
+
+struct Theme
+{
+    const char* name;
+    juce::Colour top, bottom, panel, accent, accent2, text;
+    float corner;
+};
+
+inline const Theme& themeAt(int i)
+{
+    static const Theme themes[] = {
+        { "Synthwave",     juce::Colour(0xff14052e), juce::Colour(0xff5b1466), juce::Colour(0xd0100422),
+          juce::Colour(0xffff2fa8), juce::Colour(0xff23e6ff), juce::Colours::white, 8.0f },
+        { "Dark",          juce::Colour(0xff050505), juce::Colour(0xff1c0406), juce::Colour(0xe00e0e0e),
+          juce::Colour(0xffe0182d), juce::Colour(0xffff6a4d), juce::Colour(0xfff0e6e6), 3.0f },
+        { "\xc3\x89pur\xc3\xa9", juce::Colour(0xfff7f6f2), juce::Colour(0xffeceae4), juce::Colour(0xffffffff),
+          juce::Colour(0xff2b2b30), juce::Colour(0xff5b7cfa), juce::Colour(0xff232327), 12.0f },
+        { "Frutiger Aero", juce::Colour(0xff3fa9f5), juce::Colour(0xffd4f4ff), juce::Colour(0xb0ffffff),
+          juce::Colour(0xff12a3e8), juce::Colour(0xff55c522), juce::Colour(0xff063b5c), 16.0f },
+    };
+    return themes[juce::jlimit(0, 3, i)];
+}
+
+inline juce::String utf(const char* s) { return juce::String::fromUTF8(s); }
+
+// Aspect des boutons, menus et curseur selon le theme.
+struct Skin : juce::LookAndFeel_V4
+{
+    int index = 0;
+    const Theme& t() const { return themeAt(index); }
+
+    void apply(int i)
+    {
+        index = i;
+        setColour(juce::ComboBox::textColourId, t().text);
+        setColour(juce::ComboBox::arrowColourId, t().accent);
+        setColour(juce::PopupMenu::backgroundColourId, t().panel.withAlpha(1.0f));
+        setColour(juce::PopupMenu::textColourId, t().text);
+        setColour(juce::PopupMenu::highlightedBackgroundColourId, t().accent);
+        setColour(juce::PopupMenu::highlightedTextColourId, juce::Colours::white);
+        setColour(juce::Slider::textBoxTextColourId, t().text);
+        setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+        setColour(juce::Slider::trackColourId, t().accent);
+        setColour(juce::Slider::backgroundColourId, t().text.withAlpha(0.15f));
+        setColour(juce::Slider::thumbColourId, t().accent2);
+        setColour(juce::ToggleButton::textColourId, t().text);
+        setColour(juce::ToggleButton::tickColourId, t().accent);
+        setColour(juce::ToggleButton::tickDisabledColourId, t().text.withAlpha(0.4f));
+    }
+
+    void pill(juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c) const
+    {
+        const float corner = juce::jmin(t().corner, r.getHeight() * 0.5f);
+        g.setColour(c);
+        g.fillRoundedRectangle(r, corner);
+        if (index == 3)   // reflet "verre"
+        {
+            g.setGradientFill(juce::ColourGradient(juce::Colours::white.withAlpha(0.75f), 0, r.getY(),
+                                                   juce::Colours::white.withAlpha(0.05f), 0, r.getCentreY(), false));
+            g.fillRoundedRectangle(r.reduced(2.0f).withHeight(r.getHeight() * 0.48f), corner);
+        }
+        g.setColour(t().accent.withAlpha(0.45f));
+        g.drawRoundedRectangle(r, corner, 1.0f);
+    }
+
+    void drawButtonBackground(juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool) override
+    {
+        auto c = b.getToggleState() ? t().accent : t().panel;
+        if (over) c = c.interpolatedWith(t().accent2, 0.3f);
+        pill(g, b.getLocalBounds().toFloat().reduced(1.0f), c);
+    }
+    void drawButtonText(juce::Graphics& g, juce::TextButton& b, bool, bool) override
+    {
+        g.setColour((b.getToggleState() ? juce::Colours::white : t().text).withAlpha(b.isEnabled() ? 1.0f : 0.35f));
+        g.setFont(15.0f);
+        g.drawText(b.getButtonText(), b.getLocalBounds(), juce::Justification::centred);
+    }
+    void drawComboBox(juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox&) override
+    {
+        pill(g, juce::Rectangle<int>(w, h).toFloat().reduced(1.0f), t().panel);
+        juce::Path arrow;
+        arrow.addTriangle(w - 18.0f, h * 0.42f, w - 8.0f, h * 0.42f, w - 13.0f, h * 0.64f);
+        g.setColour(t().accent);
+        g.fillPath(arrow);
+    }
+};
+
+// Gros bouton rond qui pulse avec la voix.
+struct RecordButton : juce::Button
+{
+    Skin& skin;
+    float level = 0.0f, time = 0.0f;
+    bool active = false;
+    explicit RecordButton(Skin& s) : juce::Button("Enregistrer"), skin(s) {}
+
+    void paintButton(juce::Graphics& g, bool over, bool down) override
+    {
+        const auto& t = skin.t();
+        const auto c = getLocalBounds().toFloat().getCentre();
+        const float base = (float) getWidth() * 0.30f * (down ? 0.94f : over ? 1.04f : 1.0f);
+        auto circle = [&](float r) { return juce::Rectangle<float>(2 * r, 2 * r).withCentre(c); };
+
+        if (active)
+            for (int k = 0; k < 3; ++k)   // ondes
+            {
+                const float p = std::fmod(time * 0.9f + (float) k / 3.0f, 1.0f);
+                g.setColour(t.accent.withAlpha((1.0f - p) * 0.55f));
+                g.drawEllipse(circle(base + p * ((float) getWidth() * 0.5f - base - 2.0f)), 2.0f + level * 14.0f);
+            }
+        const float r = base * (1.0f + (active ? juce::jmin(0.25f, level * 1.5f) : 0.025f * std::sin(time * 2.0f)));
+        g.setColour(t.accent.withAlpha(0.25f));
+        g.fillEllipse(circle(r + 8.0f));
+        g.setGradientFill(juce::ColourGradient(t.accent.brighter(0.5f), c.x, c.y - r, t.accent.darker(0.3f), c.x, c.y + r, false));
+        g.fillEllipse(circle(r));
+        if (skin.index == 3)
+        {
+            g.setColour(juce::Colours::white.withAlpha(0.5f));
+            g.fillEllipse(c.x - r * 0.62f, c.y - r * 0.86f, r * 1.24f, r * 0.7f);
+        }
+        g.setColour(juce::Colours::white);
+        if (active) g.fillRoundedRectangle(circle(r * 0.36f), 4.0f);   // stop
+        else                                                         // micro
+        {
+            g.fillRoundedRectangle(c.x - r * 0.17f, c.y - r * 0.52f, r * 0.34f, r * 0.66f, r * 0.17f);
+            juce::Path arc;
+            arc.addCentredArc(c.x, c.y - r * 0.10f, r * 0.34f, r * 0.40f, 0, juce::MathConstants<float>::halfPi,
+                              juce::MathConstants<float>::pi * 1.5f, true);
+            g.strokePath(arc, juce::PathStrokeType(r * 0.08f));
+            g.fillRect(c.x - r * 0.04f, c.y + r * 0.30f, r * 0.08f, r * 0.20f);
+            g.fillRect(c.x - r * 0.20f, c.y + r * 0.47f, r * 0.40f, r * 0.08f);
+        }
+    }
+};
+
+struct DragZone : juce::Component
+{
+    Skin& skin;
+    std::function<void()> onDrag;
+    bool ready = false, started = false;
+    float time = 0.0f;
+    explicit DragZone(Skin& s) : skin(s) {}
+
+    void paint(juce::Graphics& g) override
+    {
+        const auto& t = skin.t();
+        auto r = getLocalBounds().toFloat().reduced(2.0f);
+        skin.pill(g, r, ready ? t.accent2.withAlpha(0.85f) : t.panel);
+        if (ready)
+        {
+            g.setColour(juce::Colours::white.withAlpha(0.35f + 0.35f * std::sin(time * 3.0f)));
+            g.drawRoundedRectangle(r.reduced(3.0f), juce::jmin(t.corner, 18.0f), 2.0f);
+        }
+        g.setColour(ready ? (skin.index == 0 ? juce::Colour(0xff14052e) : juce::Colours::white)
+                          : t.text.withAlpha(0.4f));
+        g.setFont(juce::Font(juce::FontOptions(16.0f, juce::Font::bold)));
+        g.drawText(utf("Glisser le MIDI vers FL Studio  \xe2\x86\x92"), getLocalBounds(), juce::Justification::centred);
+    }
+    void mouseDown(const juce::MouseEvent&) override { started = false; }
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (ready && ! started && e.getDistanceFromDragStart() > 6 && onDrag) { started = true; onDrag(); }
+    }
+};
+
+// Panneau "Se connecter" : les deux QR codes.
+struct ConnectPanel : juce::Component
+{
+    Processor& proc;
+    Skin& skin;
+    juce::TextButton close, other;
+    int address = 0;
+
+    ConnectPanel(Processor& p, Skin& s) : proc(p), skin(s)
+    {
+        close.setButtonText("Fermer");
+        other.setButtonText("Autre adresse");
+        addAndMakeVisible(close);
+        addAndMakeVisible(other);
+        close.onClick = [this] { setVisible(false); };
+        other.onClick = [this] { ++address; repaint(); };
+    }
+
+    void resized() override
+    {
+        close.setBounds(getWidth() - 130, getHeight() - 54, 110, 34);
+        other.setBounds(20, getHeight() - 54, 150, 34);
+    }
+
+    static void drawQr(juce::Graphics& g, const juce::String& text, juce::Rectangle<int> area)
+    {
+        const auto qr = qrcodegen::QrCode::encodeText(text.toRawUTF8(), qrcodegen::QrCode::Ecc::MEDIUM);
+        const int cell = area.getWidth() / (qr.getSize() + 8);
+        const int side = cell * qr.getSize();
+        const auto box = area.withSizeKeepingCentre(side, side);
+        g.setColour(juce::Colours::white);
+        g.fillRect(box.expanded(cell * 4));
+        g.setColour(juce::Colours::black);
+        for (int y = 0; y < qr.getSize(); ++y)
+            for (int x = 0; x < qr.getSize(); ++x)
+                if (qr.getModule(x, y)) g.fillRect(box.getX() + x * cell, box.getY() + y * cell, cell, cell);
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        const auto& t = skin.t();
+        g.fillAll(t.panel.withAlpha(1.0f));
+        g.setColour(t.text);
+        g.setFont(juce::Font(juce::FontOptions(24.0f, juce::Font::bold)));
+        g.drawText(utf("Se connecter au t\xc3\xa9l\xc3\xa9phone"), 0, 16, getWidth(), 30, juce::Justification::centred);
+
+        const auto ips = PhoneServer::addresses();
+        if (! proc.phone.running() || ips.isEmpty())
+        {
+            g.setFont(16.0f);
+            g.drawText(utf("Pas de r\xc3\xa9seau : v\xc3\xa9rifie le Wi-Fi puis rouvre ce panneau"),
+                       getLocalBounds(), juce::Justification::centred);
+            return;
+        }
+        const auto ip = ips[address % ips.size()];
+        const int half = getWidth() / 2;
+        g.setFont(16.0f);
+        g.drawText(utf("1. Installer l'appli"), 0, 62, half, 24, juce::Justification::centred);
+        g.drawText(utf("2. Associer \xc3\xa0 ce PC"), half, 62, half, 24, juce::Justification::centred);
+        drawQr(g, proc.phone.downloadUrl, { (half - 290) / 2, 94, 290, 290 });
+        drawQr(g, proc.phone.pairUrl(ip), { half + (half - 290) / 2, 94, 290, 290 });
+        g.setColour(t.text);
+        g.setFont(14.0f);
+        g.drawText(utf("M\xc3\xaame Wi-Fi pour le t\xc3\xa9l\xc3\xa9phone et le PC.  Adresse : ") + ip,
+                   0, 396, getWidth(), 22, juce::Justification::centred);
+        g.drawText(utf(proc.phoneTakes > 0 ? "\xe2\x9c\x93 Prise re\xc3\xa7ue ! Ferme ce panneau pour la voir"
+                                           : "En attente d'une prise..."),
+                   0, 422, getWidth(), 22, juce::Justification::centred);
+    }
+};
+
+class Editor : public juce::AudioProcessorEditor, public juce::DragAndDropContainer, private juce::Timer
+{
+public:
+    explicit Editor(Processor& owner) : AudioProcessorEditor(owner), proc(owner)
+    {
+        skin.apply(proc.theme);
+        setLookAndFeel(&skin);
+
+        addAndMakeVisible(record);
+        record.onClick = [this]
+        {
+            if (proc.isRecording()) { proc.stopRecording(); shown.clear(); }
+            else { proc.startRecording(); trail.clear(); shown.clear(); }
+            refresh();
+        };
+
+        const char* noteNames[] = { "Do", "Do#", "R\xc3\xa9", "R\xc3\xa9#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si" };
+        for (int i = 0; i < 12; ++i) key.addItem(utf(noteNames[i]), i + 1);
+        scale.addItemList({ "Majeur", "Mineur" }, 1);
+        rhythm.addItemList({ "Rythme libre", "1/4", "1/8", "1/16", "Triolets 1/8", "Triolets 1/16" }, 1);
+        for (int i = 0; i < 4; ++i) themes.addItem(utf(themeAt(i).name), i + 1);
+
+        auto setup = [this](juce::ComboBox& box, int& value)
+        {
+            addAndMakeVisible(box);
+            box.setSelectedId(value + 1, juce::dontSendNotification);
+            box.onChange = [this, &box, &value] { value = box.getSelectedId() - 1; skin.apply(proc.theme); sendLookAndFeelChange(); refresh(); };
+        };
+        setup(key, proc.key); setup(scale, proc.scale); setup(rhythm, proc.rhythm); setup(themes, proc.theme);
+
+        const char* modes[] = { "Juste : off", "Juste : medium", "Juste : hard" };
+        for (int i = 0; i < 3; ++i)
+        {
+            correction[i].setButtonText(modes[i]);
+            addAndMakeVisible(correction[i]);
+            correction[i].onClick = [this, i] { proc.correction = i; refresh(); };
+        }
+
+        addAndMakeVisible(strength);
+        strength.setRange(0, 100, 1);
+        strength.setValue(proc.strength * 100.0, juce::dontSendNotification);
+        strength.setTextValueSuffix(" % calage");
+        strength.setTextBoxStyle(juce::Slider::TextBoxRight, false, 100, 22);
+        strength.onValueChange = [this] { proc.strength = strength.getValue() / 100.0; refresh(); };
+
+        addAndMakeVisible(listen);
+        listen.onClick = [this] { proc.togglePreview(); refresh(); };
+
+        addAndMakeVisible(follow);
+        follow.setButtonText("Suivre Play de FL");
+        follow.setToggleState(proc.followHost, juce::dontSendNotification);
+        follow.onClick = [this] { proc.followHost = follow.getToggleState(); };
+
+        addAndMakeVisible(drag);
+        drag.onDrag = [this]
+        {
+            const auto file = proc.writeMidi();
+            performExternalDragDropOfFiles({ file.getFullPathName() }, false, this);
+        };
+
+        addAndMakeVisible(connect);
+        connect.setButtonText(utf("Se connecter"));
+        connect.onClick = [this]
+        {
+            proc.phone.start();
+            panel.setVisible(true);
+            panel.toFront(false);
+        };
+        addChildComponent(panel);
+
+        juce::Random random(7);
+        for (auto& p : particles) p = { random.nextFloat(), random.nextFloat(), random.nextFloat() };
+
+        setSize(760, 520);
+        refresh();
+        startTimerHz(30);
+    }
+
+    ~Editor() override { setLookAndFeel(nullptr); }
+
+    void resized() override
+    {
+        themes.setBounds(getWidth() - 176, 12, 164, 28);
+        connect.setBounds(getWidth() - 332, 12, 146, 28);
+        panel.setBounds(getLocalBounds());
+        record.setBounds(12, 50, 150, 150);
+        int x = 180;
+        key.setBounds(x, 66, 80, 30);
+        scale.setBounds(x + 86, 66, 104, 30);
+        rhythm.setBounds(x + 196, 66, 150, 30);
+        for (int i = 0; i < 3; ++i) correction[i].setBounds(x + i * 116, 112, 112, 30);
+        strength.setBounds(x, 156, 340, 28);
+        listen.setBounds(getWidth() - 208, 156, 196, 30);
+        follow.setBounds(getWidth() - 208, 112, 196, 30);
+        roll = { 12, 208, getWidth() - 24, 244 };
+        drag.setBounds(12, 462, getWidth() - 24, 46);
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        const auto& t = skin.t();
+        paintBackground(g);
+
+        g.setColour(proc.theme == 3 || proc.theme == 2 ? t.text : t.accent2);
+        g.setFont(juce::Font(juce::FontOptions(26.0f, juce::Font::bold)));
+        g.drawText("CHANTONNE", 16, 10, 300, 32, juce::Justification::centredLeft);
+
+        g.setColour(t.panel);
+        g.fillRoundedRectangle(roll.toFloat(), t.corner);
+        g.setColour(t.accent.withAlpha(0.5f));
+        g.drawRoundedRectangle(roll.toFloat(), t.corner, 1.5f);
+
+        juce::Graphics::ScopedSaveState save(g);
+        g.reduceClipRegion(roll.reduced(2));
+        if (proc.isRecording()) paintLive(g);
+        else if (shown.empty())
+        {
+            g.setColour(t.text.withAlpha(0.6f));
+            g.setFont(16.0f);
+            g.drawText(utf(proc.recordedSeconds() > 0 ? "Aucune note d\xc3\xa9tect\xc3\xa9""e : v\xc3\xa9rifie le micro"
+                                                      : "Clique sur le micro et chantonne"),
+                       roll, juce::Justification::centred);
+        }
+        else paintNotes(g);
+    }
+
+private:
+    struct Particle { float x, y, size; };
+    struct View { float start, end, pitch, born; int target; };
+
+    void paintBackground(juce::Graphics& g)
+    {
+        const auto& t = skin.t();
+        const float w = (float) getWidth(), h = (float) getHeight();
+        g.setGradientFill(juce::ColourGradient(t.top, 0, 0, t.bottom, 0, h, false));
+        g.fillAll();
+
+        if (proc.theme == 0)   // soleil et grille retro
+        {
+            const float horizon = h * 0.36f;
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0xffffd23f), 0, horizon - 110, t.accent, 0, horizon, false));
+            {
+                juce::Graphics::ScopedSaveState save(g);
+                for (int k = 0; k < 6; ++k)
+                    g.excludeClipRegion({ 0, (int) (horizon - 50 + k * 9), (int) w, 2 + k / 2 });
+                g.reduceClipRegion(0, 0, (int) w, (int) horizon);
+                g.fillEllipse(w * 0.62f - 80, horizon - 80, 160, 160);
+            }
+            g.setColour(t.accent2.withAlpha(0.35f));
+            for (int k = -10; k <= 10; ++k)
+                g.drawLine(w * 0.5f + k * 28.0f, horizon, w * 0.5f + k * 150.0f, h, 1.0f);
+            for (int k = 0; k < 12; ++k)
+            {
+                const float p = ((float) k + std::fmod(time * 0.8f, 1.0f)) / 12.0f;
+                g.drawHorizontalLine((int) (horizon + p * p * (h - horizon)), 0.0f, w);
+            }
+        }
+        else if (proc.theme == 1)   // braises
+        {
+            for (auto& p : particles)
+            {
+                const float y = 1.0f - std::fmod(p.y + time * (0.03f + p.size * 0.06f), 1.0f);
+                const float x = p.x * w + std::sin(time + p.y * 20.0f) * 12.0f;
+                const float r = 1.0f + p.size * 3.0f;
+                g.setColour(t.accent.withAlpha(0.15f * y + 0.05f));
+                g.fillEllipse(x - r * 2, y * h - r * 2, r * 4, r * 4);
+                g.setColour(t.accent2.withAlpha(0.7f * y));
+                g.fillEllipse(x - r * 0.5f, y * h - r * 0.5f, r, r);
+            }
+        }
+        else if (proc.theme == 3)   // collines et bulles
+        {
+            juce::Path hill;
+            hill.startNewSubPath(0, h);
+            hill.lineTo(0, h * 0.80f);
+            hill.cubicTo(w * 0.3f, h * 0.62f, w * 0.55f, h * 0.98f, w, h * 0.76f);
+            hill.lineTo(w, h);
+            hill.closeSubPath();
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0xff9be33f), 0, h * 0.7f, juce::Colour(0xff2e9b1f), 0, h, false));
+            g.fillPath(hill);
+            for (auto& p : particles)
+            {
+                const float r = 6.0f + p.size * 26.0f;
+                const float y = (1.0f - std::fmod(p.y + time * (0.015f + p.size * 0.02f), 1.0f)) * (h + 80) - 40;
+                const float x = p.x * w + std::sin(time * 0.6f + p.y * 30.0f) * 16.0f;
+                g.setColour(juce::Colours::white.withAlpha(0.18f));
+                g.fillEllipse(x - r, y - r, r * 2, r * 2);
+                g.setColour(juce::Colours::white.withAlpha(0.65f));
+                g.drawEllipse(x - r, y - r, r * 2, r * 2, 1.0f);
+                g.fillEllipse(x - r * 0.5f, y - r * 0.6f, r * 0.45f, r * 0.3f);
+            }
+        }
+    }
+
+    // Pendant l'enregistrement : la ligne de la voix defile.
+    void paintLive(juce::Graphics& g)
+    {
+        const auto& t = skin.t();
+        float low = 48, high = 72;
+        for (float p : trail) if (p >= 0) { low = juce::jmin(low, p - 3); high = juce::jmax(high, p + 3); }
+        const auto r = roll.toFloat().reduced(10.0f);
+        auto yOf = [&](float p) { return r.getBottom() - (p - low) / (high - low) * r.getHeight(); };
+
+        g.setColour(t.text.withAlpha(0.08f));
+        for (int p = (int) low; p <= (int) high; ++p)
+            if (h2m::inScale(p, proc.key, proc.scale == 1)) g.drawHorizontalLine((int) yOf((float) p), r.getX(), r.getRight());
+
+        const float head = r.getX() + r.getWidth() * 0.75f;
+        juce::Path line;
+        bool pen = false;
+        for (size_t i = 0; i < trail.size(); ++i)
+        {
+            const float x = head - (float) (trail.size() - 1 - i) * 4.0f;
+            if (trail[i] < 0) { pen = false; continue; }
+            if (pen) line.lineTo(x, yOf(trail[i])); else line.startNewSubPath(x, yOf(trail[i]));
+            pen = true;
+        }
+        g.setColour(t.accent.withAlpha(0.3f));
+        g.strokePath(line, juce::PathStrokeType(10.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour(t.accent2);
+        g.strokePath(line, juce::PathStrokeType(3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+        if (! trail.empty() && trail.back() >= 0)
+        {
+            const float y = yOf(trail.back()), s = 7.0f + record.level * 40.0f;
+            g.setColour(t.accent);
+            g.fillEllipse(head - s, y - s, s * 2, s * 2);
+            g.setColour(t.text);
+            g.setFont(juce::Font(juce::FontOptions(54.0f, juce::Font::bold)));
+            g.drawText(noteName(juce::roundToInt(trail.back())), roll.reduced(20, 10), juce::Justification::topRight);
+        }
+    }
+
+    static juce::String noteName(int midi)
+    {
+        static const char* names[] = { "Do", "Do#", "R\xc3\xa9", "R\xc3\xa9#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si" };
+        return utf(names[((midi % 12) + 12) % 12]);
+    }
+
+    void paintNotes(juce::Graphics& g)
+    {
+        const auto& t = skin.t();
+        const auto r = roll.toFloat().reduced(8.0f);
+        int low = 127, high = 0;
+        float total = 4.0f;
+        for (auto& v : shown) { low = juce::jmin(low, v.target); high = juce::jmax(high, v.target); total = juce::jmax(total, v.end); }
+        const float rowH = juce::jmin(26.0f, r.getHeight() / (float) (high - low + 3));
+        const float middle = (float) (high + low) * 0.5f;
+        const float beatW = r.getWidth() / total;
+
+        g.setColour(t.text.withAlpha(0.09f));
+        for (int b = 0; b <= (int) total; ++b)
+            g.drawVerticalLine((int) (r.getX() + (float) b * beatW), r.getY(), r.getBottom());
+
+        const double head = proc.playBeat.load();
+        for (auto& v : shown)
+        {
+            const float grow = juce::jlimit(0.0f, 1.0f, v.born);
+            const bool playing = head >= v.start && head < v.end;
+            juce::Rectangle<float> n(r.getX() + v.start * beatW, r.getCentreY() - (v.pitch - middle) * rowH - rowH * 0.5f,
+                                     juce::jmax(3.0f, (v.end - v.start) * beatW - 2.0f) * grow, rowH - 1.0f);
+            if (playing)
+            {
+                g.setColour(t.accent2.withAlpha(0.35f));
+                g.fillRoundedRectangle(n.expanded(6.0f), t.corner);
+            }
+            skin.pill(g, n, playing ? t.accent2 : t.accent);
+            if (n.getWidth() > 28 && rowH > 11)
+            {
+                g.setColour(juce::Colours::white);
+                g.setFont(juce::jmin(13.0f, rowH - 2.0f));
+                g.drawText(noteName(v.target), n, juce::Justification::centred);
+            }
+        }
+        if (head >= 0)
+        {
+            g.setColour(t.text);
+            g.fillRect(r.getX() + (float) head * beatW, r.getY(), 2.0f, r.getHeight());
+        }
+    }
+
+    // Les notes affichees glissent vers leur nouvelle place.
+    void animateNotes()
+    {
+        const auto events = proc.events();
+        if (events.size() != shown.size())
+        {
+            shown.clear();
+            for (size_t i = 0; i < events.size(); ++i)
+                shown.push_back({ (float) events[i].start, (float) events[i].end, (float) events[i].pitch,
+                                  -0.12f * (float) i, events[i].pitch });
+        }
+        for (size_t i = 0; i < shown.size(); ++i)
+        {
+            auto& v = shown[i];
+            v.start += ((float) events[i].start - v.start) * 0.3f;
+            v.end += ((float) events[i].end - v.end) * 0.3f;
+            v.pitch += ((float) events[i].pitch - v.pitch) * 0.3f;
+            v.target = events[i].pitch;
+            v.born = juce::jmin(1.0f, v.born + 0.14f);
+        }
+    }
+
+    void refresh()
+    {
+        proc.publish();
+        record.active = proc.isRecording();
+        for (int i = 0; i < 3; ++i) correction[i].setToggleState(proc.correction == i, juce::dontSendNotification);
+        const bool has = ! proc.isRecording() && ! proc.notes.empty();
+        listen.setEnabled(has);
+        listen.setButtonText(utf(proc.isPreviewing() ? "\xe2\x96\xa0  Arr\xc3\xaater" : "\xe2\x96\xb6  \xc3\x89""couter"));
+        listen.setToggleState(proc.isPreviewing(), juce::dontSendNotification);
+        drag.ready = has;
+        repaint();
+    }
+
+    void timerCallback() override
+    {
+        time += 1.0f / 30.0f;
+        record.time = drag.time = time;
+        record.level += (proc.micLevel.load() - record.level) * 0.4f;
+        if (proc.isRecording())
+        {
+            trail.push_back(proc.livePitch());
+            if (trail.size() > 140) trail.erase(trail.begin());
+        }
+        animateNotes();
+        const bool has = ! proc.isRecording() && ! proc.notes.empty();
+        listen.setButtonText(utf(proc.isPreviewing() ? "\xe2\x96\xa0  Arr\xc3\xaater" : "\xe2\x96\xb6  \xc3\x89""couter"));
+        listen.setToggleState(proc.isPreviewing(), juce::dontSendNotification);
+        drag.ready = has;
+        record.repaint();
+        drag.repaint();
+        if (panel.isVisible()) panel.repaint();
+        repaint();
+    }
+
+    Processor& proc;
+    Skin skin;
+    RecordButton record { skin };
+    DragZone drag { skin };
+    juce::ComboBox key, scale, rhythm, themes;
+    juce::TextButton correction[3], listen, connect;
+    ConnectPanel panel { proc, skin };
+    juce::Slider strength;
+    juce::ToggleButton follow;
+    juce::Rectangle<int> roll;
+    std::vector<View> shown;
+    std::vector<float> trail;
+    Particle particles[34] {};
+    float time = 0.0f;
+};

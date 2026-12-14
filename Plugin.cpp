@@ -25,8 +25,31 @@ public:
     int phoneTakes = 0;
 
     // Reglages (lus et ecrits par l'interface uniquement)
-    int key = 0, scale = 1, correction = h2m::medium, rhythm = 1;
-    double strength = 1.0;
+    int key = 12, scale = 1, correction = h2m::medium, rhythm = 1;   // key 12 : automatique
+    int mode = 0, kickGrid = 6;                                      // mode 1 : KickRoll ; grille 6 : 1/6 beat
+    double strength = 1.0, userBpm = 0.0, latencyMs = 0.0;           // userBpm 0 : celui du projet
+    std::atomic<bool> metronome { false };
+    std::atomic<int> countIn { 0 };          // temps restants avant le debut de la prise
+    bool takeIsKick = false;
+
+    using Notes = std::vector<h2m::Note>;
+    std::vector<Notes> undoStack, redoStack;
+    void remember()
+    {
+        undoStack.push_back(notes);
+        if (undoStack.size() > 100) undoStack.erase(undoStack.begin());
+        redoStack.clear();
+    }
+    void undo() { swapWith(undoStack, redoStack); }
+    void redo() { swapWith(redoStack, undoStack); }
+
+    double playBpm() const { return userBpm > 0 ? userBpm : liveBpm.load(); }
+
+    void detectedKey(int& k, bool& minor) const
+    {
+        if (key < 12) { k = key; minor = scale == 1; }
+        else h2m::detectKey(notes, k, minor);
+    }
 
     int theme = 0;
     bool followHost = true;
@@ -73,10 +96,12 @@ public:
         if (recording)
         {
             int n = written.load();
-            if (n == 0) startOffset = std::max(-1.0, offset);
+            if (n == 0 && ! clicking) startOffset = std::max(-1.0, offset);
             const int channels = getTotalNumInputChannels();
             for (int i = 0; i < audio.getNumSamples() && n < (int) buffer.size(); ++i)
             {
+                // pendant le decompte, on n'enregistre pas
+                if (clicking && clock + i * recordBpm / 60.0 / sampleRate < 4.0) continue;
                 float s = 0.0f;
                 for (int c = 0; c < channels; ++c) s += audio.getSample(c, i);
                 buffer[(size_t) n++] = s / (float) juce::jmax(1, channels);
@@ -85,7 +110,24 @@ public:
         }
         // Dans la version autonome, on coupe la sortie pour eviter le larsen.
         if (wrapperType == wrapperType_Standalone) audio.clear();
-        render(audio, tempo);
+        render(audio, userBpm > 0 ? userBpm : tempo);
+        if (recording && clicking) click(audio);
+    }
+
+    // Metronome : accent sur le premier temps de la mesure.
+    void click(juce::AudioBuffer<float>& audio)
+    {
+        const double step = recordBpm / 60.0 / sampleRate;
+        audio.clear();
+        for (int i = 0; i < audio.getNumSamples(); ++i, clock += step)
+        {
+            const double since = (clock - std::floor(clock)) / step / sampleRate;   // secondes depuis le temps
+            if (since > 0.03) continue;
+            const double f = ((int) clock) % 4 == 0 ? 1760.0 : 1175.0;
+            const float s = (float) (0.3 * std::sin(juce::MathConstants<double>::twoPi * f * since) * (1.0 - since / 0.03));
+            for (int c = 0; c < audio.getNumChannels(); ++c) audio.addSample(c, i, s);
+        }
+        countIn = clock < 4.0 ? 4 - (int) clock : 0;
     }
 
     // Preecoute : un petit synthe joue les notes, avec le bouton ou avec Play de FL.
@@ -117,6 +159,24 @@ public:
         for (int i = 0; i < audio.getNumSamples(); ++i, beat += step)
         {
             float target = 0.0f;
+            if (kickSong)
+            {
+                double age = -1.0;
+                float level = 0.0f;
+                if (button || host)
+                    for (auto& e : song)
+                        if (beat >= e.start) { age = (beat - e.start) / (step * sampleRate); level = (float) e.velocity / 127.0f; }
+                        else break;
+                if (age >= 0 && age < 0.22)
+                {
+                    const double f = 48.0 + 160.0 * std::exp(-age * 35.0);
+                    if (age < 1.5 / sampleRate) phase = 0.0;
+                    phase += juce::MathConstants<double>::twoPi * f / sampleRate;
+                    const float k = (float) (std::sin(phase) * std::exp(-age * 14.0) * juce::jmin(1.0, age * 500.0)) * 0.6f * level;
+                    for (int c = 0; c < audio.getNumChannels(); ++c) audio.addSample(c, i, k);
+                }
+                continue;
+            }
             if (button || host)
                 for (auto& e : song)
                     if (beat >= e.start && beat < e.end - step * sampleRate * 0.012)
@@ -145,6 +205,7 @@ public:
         auto next = events();
         const juce::SpinLock::ScopedLockType guard(lock);
         song.swap(next);
+        kickSong = takeIsKick;
     }
     void togglePreview()
     {
@@ -178,14 +239,29 @@ public:
         return period > 0 ? (float) (69.0 + 12.0 * std::log2(rate / period / 440.0)) : -1.0f;
     }
 
-    void startRecording() { received = false; previewing = false; notes.clear(); publish(); written = 0; recording = true; }
+    void startRecording()
+    {
+        remember();
+        received = false;
+        previewing = false;
+        notes.clear();
+        publish();
+        recording = false;
+        written = 0;
+        recordBpm = playBpm();
+        clicking = metronome.load();
+        clock = 0.0;
+        countIn = clicking ? 4 : 0;
+        if (clicking) startOffset = 0.0;
+        recording = true;
+    }
     void stopRecording()
     {
         recording = false;
-        bpm = liveBpm;
+        countIn = 0;
+        bpm = recordBpm;
         offsetBeats = startOffset;
-        notes = h2m::detect(buffer.data(), written.load(), sampleRate);
-        publish();
+        analyse(buffer.data(), written.load(), sampleRate);
     }
     bool isRecording() const { return recording; }
     double recordedSeconds() const { return received ? 1.0 : written / sampleRate; }
@@ -193,14 +269,24 @@ public:
     std::vector<h2m::Event> events() const
     {
         static const double grids[] = { 0.0, 1.0, 0.5, 0.25, 1.0 / 3.0, 1.0 / 6.0 };
-        const double grid = grids[juce::jlimit(0, 5, rhythm)];
-        return h2m::arrange(notes, bpm, offsetBeats, key, scale == 1, correction, grid, strength);
+        // Valeurs de snap de FL Studio, en temps.
+        static const double kickGrids[] = { 0.0, 1.0 / 24.0, 1.0 / 16.0, 1.0 / 12.0, 1.0 / 8.0, 0.25,
+                                            1.0 / 6.0, 0.25, 1.0 / 3.0, 0.5, 1.0, 4.0 };
+        // Le recalage compense le retard du micro quand on suit le metronome.
+        const double late = offsetBeats >= 0 ? latencyMs / 1000.0 : 0.0;
+        auto shifted = notes;
+        for (auto& n : shifted) { n.start = juce::jmax(0.0, n.start - late); n.end = juce::jmax(n.start + 0.01, n.end - late); }
+        if (takeIsKick)
+            return h2m::arrangeHits(shifted, bpm, offsetBeats, kickGrids[juce::jlimit(0, 11, kickGrid)], strength);
+        int k = 0;
+        bool minor = false;
+        detectedKey(k, minor);
+        return h2m::arrange(shifted, bpm, offsetBeats, k, minor, correction, grids[juce::jlimit(0, 5, rhythm)], strength);
     }
 
     juce::File writeMidi() const
     {
         juce::MidiMessageSequence track;
-        track.addEvent(juce::MidiMessage::tempoMetaEvent((int) (60000000.0 / bpm)), 0.0);
         for (auto& e : events())
         {
             track.addEvent(juce::MidiMessage::noteOn(1, e.pitch, (juce::uint8) e.velocity), e.start * 960.0);
@@ -218,22 +304,45 @@ public:
         return file;
     }
 
+    // Reglages et notes sont enregistres avec le projet FL.
     void getStateInformation(juce::MemoryBlock& data) override
     {
         juce::MemoryOutputStream out(data, false);
-        out.writeInt(key); out.writeInt(scale); out.writeInt(correction); out.writeInt(rhythm);
-        out.writeDouble(strength);
-        out.writeInt(theme); out.writeInt(followHost ? 1 : 0);
+        out.writeInt(0x43484e32);
+        for (int v : { key, scale, correction, rhythm, mode, kickGrid, theme, (int) followHost,
+                       (int) metronome.load(), (int) takeIsKick }) out.writeInt(v);
+        for (double v : { strength, userBpm, latencyMs, bpm, offsetBeats }) out.writeDouble(v);
+        out.writeInt((int) notes.size());
+        for (auto& n : notes)
+        {
+            out.writeDouble(n.start); out.writeDouble(n.end);
+            out.writeFloat(n.pitch); out.writeFloat(n.level); out.writeInt(n.manual);
+        }
     }
     void setStateInformation(const void* data, int size) override
     {
-        if (size < 24) return;
         juce::MemoryInputStream in(data, (size_t) size, false);
+        if (size < 8 || in.readInt() != 0x43484e32) return;
         key = in.readInt(); scale = in.readInt(); correction = in.readInt(); rhythm = in.readInt();
-        strength = in.readDouble();
-        if (size >= 32) { theme = in.readInt(); followHost = in.readInt() != 0; }
+        mode = in.readInt(); kickGrid = in.readInt(); theme = in.readInt(); followHost = in.readInt() != 0;
+        metronome = in.readInt() != 0; takeIsKick = in.readInt() != 0;
+        strength = in.readDouble(); userBpm = in.readDouble(); latencyMs = in.readDouble();
+        bpm = in.readDouble(); offsetBeats = in.readDouble();
+        const int count = juce::jlimit(0, 20000, in.readInt());
+        notes.clear();
+        for (int i = 0; i < count && ! in.isExhausted(); ++i)
+        {
+            h2m::Note n;
+            n.start = in.readDouble(); n.end = in.readDouble();
+            n.pitch = in.readFloat(); n.level = in.readFloat(); n.manual = in.readInt();
+            notes.push_back(n);
+        }
+        received = ! notes.empty();
+        undoStack.clear(); redoStack.clear();
         publish();
+        ++revision;
     }
+    int revision = 0;   // pour que l'interface se mette a jour apres un chargement
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
@@ -254,14 +363,34 @@ private:
         std::vector<float> take;
         { const std::lock_guard<std::mutex> guard(takeLock); take.swap(pendingTake); }
         if (take.empty() || recording) return;
+        remember();
         previewing = false;
         received = true;
-        bpm = liveBpm;
+        bpm = playBpm();
         offsetBeats = -1.0;
-        notes = h2m::detect(take.data(), (int) take.size(), 44100.0);
+        analyse(take.data(), (int) take.size(), 44100.0);
         ++phoneTakes;
+    }
+
+    void analyse(const float* audio, int size, double rate)
+    {
+        takeIsKick = mode == 1;
+        notes = takeIsKick ? h2m::detectHits(audio, size, rate) : h2m::detect(audio, size, rate);
         publish();
     }
+
+    void swapWith(std::vector<Notes>& from, std::vector<Notes>& to)
+    {
+        if (from.empty() || recording) return;
+        to.push_back(notes);
+        notes = from.back();
+        from.pop_back();
+        publish();
+    }
+
+    double clock = 0.0, recordBpm = 120.0;
+    std::atomic<bool> clicking { false };
+    bool kickSong = false;
 
     std::mutex takeLock;
     std::vector<float> pendingTake;

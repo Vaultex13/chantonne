@@ -7,7 +7,7 @@
 namespace h2m {
 
 struct Note  { double start, end; float pitch, level; int manual = -1; };   // secondes ; manual : hauteur fixee a la souris
-struct Event { double start, end; int pitch, velocity; };  // en temps (noires)
+struct Event { double start, end; int pitch, velocity, source; };  // en temps (noires)
 
 enum Correction { off = 0, medium = 1, hard = 2 };
 
@@ -275,8 +275,105 @@ inline std::vector<Event> arrange(const std::vector<Note>& notes, double bpm, do
             else s = out.back().end;   // deux notes sur le meme pas : la seconde suit
         }
         if (e - s < 1.0e-6) e = s + (grid > 0 ? grid : 0.05);
-        out.push_back({ s, e, p, velocity });
+        out.push_back({ s, e, p, velocity, (int) (&n - notes.data()) });
     }
     return out;
+}
+
+// KickRoll : repere le debut de chaque bruit de bouche, sans chercher de hauteur.
+inline std::vector<Note> detectHits(const float* audio, int numSamples, double sampleRate)
+{
+    const int hop = std::max(1, (int) (sampleRate * 0.0025));
+    std::vector<float> env;
+    float previous = 0.0f;
+    for (int pos = 0; pos + hop <= numSamples; pos += hop)
+    {
+        double e = 0.0;
+        for (int i = pos; i < pos + hop; ++i)
+        {
+            // un peu d'accentuation des aigus : les attaques ressortent mieux
+            const float v = audio[i] - 0.6f * previous;
+            previous = audio[i];
+            e += (double) v * v;
+        }
+        env.push_back((float) std::sqrt(e / hop));
+    }
+    std::vector<Note> hits;
+    float loudest = 0.0f;
+    for (float v : env) loudest = std::max(loudest, v);
+    if (loudest < 0.003f) return hits;
+
+    const float threshold = loudest * 0.10f;
+    for (size_t i = 0; i < env.size(); ++i)
+    {
+        if (env[i] < threshold) continue;
+        float before = i == 0 ? 0.0f : 1.0e9f;
+        for (size_t k = i > 10 ? i - 10 : 0; k < i; ++k) before = std::min(before, env[k]);
+        if (env[i] < 2.5f * before) continue;
+        const double start = (double) i * hop / sampleRate;
+        if (! hits.empty() && start - hits.back().start < 0.035) continue;
+        float peak = env[i];
+        for (size_t k = i; k < std::min(env.size(), i + 12); ++k) peak = std::max(peak, env[k]);
+        hits.push_back({ start, start + 0.05, 60.0f, peak });
+    }
+    return hits;
+}
+
+// Coups cales sur la grille ; deux coups sur la meme case n'en font qu'un.
+inline std::vector<Event> arrangeHits(const std::vector<Note>& notes, double bpm, double offsetBeats,
+                                      double grid, double strength)
+{
+    std::vector<Event> out;
+    if (notes.empty()) return out;
+    const double perSec = bpm / 60.0;
+    const double shift = offsetBeats >= 0 ? offsetBeats : -notes.front().start * perSec;
+    float loudest = 0.0f;
+    for (auto& n : notes) loudest = std::max(loudest, n.level);
+    const double length = grid > 0 ? std::min(grid, 0.25) : 0.125;
+
+    for (size_t i = 0; i < notes.size(); ++i)
+    {
+        const auto& n = notes[i];
+        double s = n.start * perSec + shift;
+        if (grid > 0) s += (std::round(s / grid) * grid - s) * strength;
+        s = std::max(0.0, s);
+        if (! out.empty())
+        {
+            if (s - out.back().start < (grid > 0 ? grid * 0.5 : 0.01)) continue;
+            if (out.back().end > s) out.back().end = s;
+        }
+        const int velocity = std::max(1, std::min(127, (int) std::lround(60 + 67 * n.level / loudest)));
+        out.push_back({ s, s + length, n.manual >= 0 ? n.manual : 60, velocity, (int) i });
+    }
+    return out;
+}
+
+// Tonalite la plus probable (profils de Krumhansl), ponderee par la duree des notes.
+inline void detectKey(const std::vector<Note>& notes, int& key, bool& minor)
+{
+    static const double major[12] = { 6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88 };
+    static const double mino[12]  = { 6.33,2.68,3.52,5.38,2.60,3.53,2.54,4.75,3.98,2.69,3.34,3.17 };
+    double h[12] = {}, mean = 0.0;
+    for (auto& n : notes) h[((int) std::lround(n.pitch) % 12 + 12) % 12] += n.end - n.start;
+    for (double v : h) mean += v / 12.0;
+    double best = -1.0e9;
+    key = 0; minor = false;
+    for (int m = 0; m < 2; ++m)
+    {
+        const double* p = m ? mino : major;
+        double pm = 0.0;
+        for (int i = 0; i < 12; ++i) pm += p[i] / 12.0;
+        for (int k = 0; k < 12; ++k)
+        {
+            double a = 0.0, b = 0.0, c = 0.0;
+            for (int i = 0; i < 12; ++i)
+            {
+                const double x = h[(i + k) % 12] - mean, y = p[i] - pm;
+                a += x * y; b += x * x; c += y * y;
+            }
+            const double r = b > 0 ? a / std::sqrt(b * c) : 0.0;
+            if (r > best) { best = r; key = k; minor = m == 1; }
+        }
+    }
 }
 }

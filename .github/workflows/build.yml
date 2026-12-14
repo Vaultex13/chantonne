@@ -1,0 +1,19 @@
+name: Construire Chantonne (Windows)
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configurer
+        run: cmake -B build -A x64
+      - name: Compiler
+        run: cmake --build build --config Release --parallel
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Chantonne-Windows
+          path: |
+            build/Chantonne_artefacts/Release/VST3/
+            build/Chantonne_artefacts/Release/Standalone/

@@ -1,93 +1,142 @@
-// Interface animee de Chantonne. Incluse par Plugin.cpp apres la classe Processor.
+// Interface de Chantonne. Incluse par Plugin.cpp apres la classe Processor.
 #pragma once
 
 struct Theme
 {
     const char* name;
-    juce::Colour top, bottom, panel, accent, accent2, text;
+    juce::Colour top, bottom, panel, screen, accent, accent2, text;
     float corner;
 };
 
 inline const Theme& themeAt(int i)
 {
     static const Theme themes[] = {
-        { "Synthwave",     juce::Colour(0xff14052e), juce::Colour(0xff5b1466), juce::Colour(0xd0100422),
+        { "Synthwave",     juce::Colour(0xff14052e), juce::Colour(0xff451054), juce::Colour(0xee170730), juce::Colour(0xf20b0318),
           juce::Colour(0xffff2fa8), juce::Colour(0xff23e6ff), juce::Colours::white, 8.0f },
-        { "Dark",          juce::Colour(0xff050505), juce::Colour(0xff1c0406), juce::Colour(0xe00e0e0e),
-          juce::Colour(0xffe0182d), juce::Colour(0xffff6a4d), juce::Colour(0xfff0e6e6), 3.0f },
-        { "\xc3\x89pur\xc3\xa9", juce::Colour(0xfff7f6f2), juce::Colour(0xffeceae4), juce::Colour(0xffffffff),
-          juce::Colour(0xff2b2b30), juce::Colour(0xff5b7cfa), juce::Colour(0xff232327), 12.0f },
-        { "Frutiger Aero", juce::Colour(0xff3fa9f5), juce::Colour(0xffd4f4ff), juce::Colour(0xb0ffffff),
-          juce::Colour(0xff12a3e8), juce::Colour(0xff55c522), juce::Colour(0xff063b5c), 16.0f },
+        { "Dark",          juce::Colour(0xff0a0a0b), juce::Colour(0xff17070a), juce::Colour(0xf2141416), juce::Colour(0xff080809),
+          juce::Colour(0xffe0182d), juce::Colour(0xffff6a4d), juce::Colour(0xfff0e6e6), 4.0f },
+        { "\xc3\x89pur\xc3\xa9", juce::Colour(0xfff4f3ef), juce::Colour(0xffe7e5df), juce::Colour(0xffffffff), juce::Colour(0xfffbfbfc),
+          juce::Colour(0xff33333a), juce::Colour(0xff5b7cfa), juce::Colour(0xff232327), 10.0f },
+        { "Frutiger Aero", juce::Colour(0xff3fa9f5), juce::Colour(0xffd4f4ff), juce::Colour(0xd8f4fcff), juce::Colour(0xe8ffffff),
+          juce::Colour(0xff0f93d6), juce::Colour(0xff4cb51e), juce::Colour(0xff063b5c), 14.0f },
+        { "Studio",        juce::Colour(0xff0b0b16), juce::Colour(0xff1b0f45), juce::Colour(0xff12142a), juce::Colour(0xff070812),
+          juce::Colour(0xff8b5cff), juce::Colour(0xff6fd6ff), juce::Colour(0xffe9eaf6), 6.0f },
     };
-    return themes[juce::jlimit(0, 3, i)];
+    return themes[juce::jlimit(0, 4, i)];
 }
 
 inline juce::String utf(const char* s) { return juce::String::fromUTF8(s); }
+inline juce::Font fontOf(float size, bool bold = false, float spacing = 0.0f)
+{
+    return juce::Font(juce::FontOptions(size, bold ? juce::Font::bold : juce::Font::plain)).withExtraKerningFactor(spacing);
+}
 
-// Aspect des boutons, menus et curseur selon le theme.
+// Aspect des boutons, menus et potards selon le theme.
 struct Skin : juce::LookAndFeel_V4
 {
-    int index = 0;
+    int index = 4;
     const Theme& t() const { return themeAt(index); }
 
     void apply(int i)
     {
         index = i;
         setColour(juce::ComboBox::textColourId, t().text);
-        setColour(juce::ComboBox::arrowColourId, t().accent);
         setColour(juce::PopupMenu::backgroundColourId, t().panel.withAlpha(1.0f));
         setColour(juce::PopupMenu::textColourId, t().text);
         setColour(juce::PopupMenu::highlightedBackgroundColourId, t().accent);
         setColour(juce::PopupMenu::highlightedTextColourId, juce::Colours::white);
         setColour(juce::Slider::textBoxTextColourId, t().text);
         setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-        setColour(juce::Slider::trackColourId, t().accent);
-        setColour(juce::Slider::backgroundColourId, t().text.withAlpha(0.15f));
-        setColour(juce::Slider::thumbColourId, t().accent2);
         setColour(juce::ToggleButton::textColourId, t().text);
-        setColour(juce::ToggleButton::tickColourId, t().accent);
-        setColour(juce::ToggleButton::tickDisabledColourId, t().text.withAlpha(0.4f));
     }
 
-    void pill(juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c) const
+    void pill(juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c, bool lit = false) const
     {
         const float corner = juce::jmin(t().corner, r.getHeight() * 0.5f);
-        g.setColour(c);
+        if (lit)   // halo
+            for (int k = 3; k > 0; --k)
+            {
+                g.setColour(t().accent.withAlpha(0.07f * (float) (4 - k)));
+                g.drawRoundedRectangle(r.expanded((float) k), corner + (float) k, 1.5f);
+            }
+        g.setGradientFill(juce::ColourGradient(c.brighter(index == 2 ? 0.02f : 0.12f), 0, r.getY(), c, 0, r.getBottom(), false));
         g.fillRoundedRectangle(r, corner);
-        if (index == 3)   // reflet "verre"
+        if (index == 3)
         {
-            g.setGradientFill(juce::ColourGradient(juce::Colours::white.withAlpha(0.75f), 0, r.getY(),
+            g.setGradientFill(juce::ColourGradient(juce::Colours::white.withAlpha(0.7f), 0, r.getY(),
                                                    juce::Colours::white.withAlpha(0.05f), 0, r.getCentreY(), false));
             g.fillRoundedRectangle(r.reduced(2.0f).withHeight(r.getHeight() * 0.48f), corner);
         }
-        g.setColour(t().accent.withAlpha(0.45f));
+        g.setColour(lit ? t().accent.brighter(0.4f) : t().text.withAlpha(0.12f));
         g.drawRoundedRectangle(r, corner, 1.0f);
     }
 
+    juce::Colour button() const { return t().panel.withAlpha(1.0f).interpolatedWith(t().text, 0.07f); }
+
     void drawButtonBackground(juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool) override
     {
-        auto c = b.getToggleState() ? t().accent : t().panel;
-        if (over) c = c.interpolatedWith(t().accent2, 0.3f);
-        pill(g, b.getLocalBounds().toFloat().reduced(1.0f), c);
+        auto c = b.getToggleState() ? t().accent : button();
+        if (over && b.isEnabled()) c = c.interpolatedWith(t().accent2, 0.22f);
+        pill(g, b.getLocalBounds().toFloat().reduced(3.0f), c, b.getToggleState());
     }
     void drawButtonText(juce::Graphics& g, juce::TextButton& b, bool, bool) override
     {
-        g.setColour((b.getToggleState() ? juce::Colours::white : t().text).withAlpha(b.isEnabled() ? 1.0f : 0.35f));
-        g.setFont(15.0f);
+        g.setColour((b.getToggleState() ? juce::Colours::white : t().text).withAlpha(b.isEnabled() ? 1.0f : 0.3f));
+        g.setFont(fontOf(12.0f, true, 0.08f));
         g.drawText(b.getButtonText(), b.getLocalBounds(), juce::Justification::centred);
+    }
+    void drawToggleButton(juce::Graphics& g, juce::ToggleButton& b, bool, bool) override   // interrupteur
+    {
+        const bool on = b.getToggleState();
+        auto r = juce::Rectangle<float>(2.0f, (float) b.getHeight() * 0.5f - 8.0f, 30.0f, 16.0f);
+        g.setColour(on ? t().accent : t().text.withAlpha(0.2f));
+        g.fillRoundedRectangle(r, 8.0f);
+        g.setColour(juce::Colours::white);
+        g.fillEllipse(on ? r.getRight() - 14.0f : r.getX() + 2.0f, r.getY() + 2.0f, 12.0f, 12.0f);
+        g.setColour(t().text.withAlpha(0.85f));
+        g.setFont(fontOf(12.0f, true, 0.05f));
+        g.drawText(b.getButtonText(), 40, 0, b.getWidth() - 40, b.getHeight(), juce::Justification::centredLeft);
     }
     void drawComboBox(juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox&) override
     {
-        pill(g, juce::Rectangle<int>(w, h).toFloat().reduced(1.0f), t().panel);
+        pill(g, juce::Rectangle<int>(w, h).toFloat().reduced(2.0f), button());
         juce::Path arrow;
-        arrow.addTriangle(w - 18.0f, h * 0.42f, w - 8.0f, h * 0.42f, w - 13.0f, h * 0.64f);
-        g.setColour(t().accent);
-        g.fillPath(arrow);
+        arrow.startNewSubPath(w - 18.0f, h * 0.43f);
+        arrow.lineTo(w - 13.5f, h * 0.58f);
+        arrow.lineTo(w - 9.0f, h * 0.43f);
+        g.setColour(t().accent2);
+        g.strokePath(arrow, juce::PathStrokeType(1.8f));
+    }
+    juce::Font getComboBoxFont(juce::ComboBox&) override { return fontOf(13.0f, true); }
+    void drawRotarySlider(juce::Graphics& g, int x, int y, int w, int h, float pos, float from, float to, juce::Slider& s) override
+    {
+        const auto area = juce::Rectangle<int>(x, y, w, h).toFloat().reduced(3.0f);
+        const float radius = juce::jmin(area.getWidth(), area.getHeight()) * 0.5f;
+        const auto c = area.getCentre();
+        const float angle = from + pos * (to - from), alpha = s.isEnabled() ? 1.0f : 0.3f;
+        juce::Path track, value;
+        track.addCentredArc(c.x, c.y, radius - 2, radius - 2, 0, from, to, true);
+        value.addCentredArc(c.x, c.y, radius - 2, radius - 2, 0, from, angle, true);
+        const juce::PathStrokeType thick(3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+        g.setColour(t().text.withAlpha(0.14f));
+        g.strokePath(track, thick);
+        g.setColour(t().accent.withAlpha(0.25f * alpha));
+        g.strokePath(value, juce::PathStrokeType(8.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour(t().accent2.withAlpha(alpha));
+        g.strokePath(value, thick);
+        const float cap = radius - 8.0f;
+        g.setColour(juce::Colours::black.withAlpha(0.35f));
+        g.fillEllipse(c.x - cap, c.y - cap + 3, cap * 2, cap * 2);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff4a4e66), c.x, c.y - cap, juce::Colour(0xff15161f), c.x, c.y + cap, false));
+        g.fillEllipse(c.x - cap, c.y - cap, cap * 2, cap * 2);
+        g.setColour(juce::Colours::white.withAlpha(0.18f));
+        g.drawEllipse(c.x - cap, c.y - cap, cap * 2, cap * 2, 1.0f);
+        g.setColour(juce::Colours::white.withAlpha(alpha));
+        g.drawLine({ c.getPointOnCircumference(cap * 0.45f, angle), c.getPointOnCircumference(cap - 2.0f, angle) }, 2.2f);
     }
 };
 
-// Gros bouton rond qui pulse avec la voix.
+// Orbe d'enregistrement : un anneau qui suit la voix.
 struct RecordButton : juce::Button
 {
     Skin& skin;
@@ -100,42 +149,35 @@ struct RecordButton : juce::Button
     {
         const auto& t = skin.t();
         const auto c = getLocalBounds().toFloat().getCentre();
-        const float base = (float) getWidth() * 0.30f * (down ? 0.94f : over ? 1.04f : 1.0f);
-        auto circle = [&](float r) { return juce::Rectangle<float>(2 * r, 2 * r).withCentre(c); };
-
-        if (active)
-            for (int k = 0; k < 3; ++k)   // ondes
-            {
-                const float p = std::fmod(time * 0.9f + (float) k / 3.0f, 1.0f);
-                g.setColour(t.accent.withAlpha((1.0f - p) * 0.55f));
-                g.drawEllipse(circle(base + p * ((float) getWidth() * 0.5f - base - 2.0f)), 2.0f + level * 14.0f);
-            }
-        const float r = base * (1.0f + (active ? juce::jmin(0.25f, level * 1.5f) : 0.025f * std::sin(time * 2.0f)));
-        g.setColour(t.accent.withAlpha(0.25f));
-        g.fillEllipse(circle(r + 8.0f));
-        g.setGradientFill(juce::ColourGradient(t.accent.brighter(0.5f), c.x, c.y - r, t.accent.darker(0.3f), c.x, c.y + r, false));
+        const float r = (float) getWidth() * 0.27f * (down ? 0.95f : over ? 1.04f : 1.0f);
+        auto circle = [&](float s) { return juce::Rectangle<float>(2 * s, 2 * s).withCentre(c); };
+        g.setGradientFill(juce::ColourGradient(t.accent.withAlpha(0.35f + juce::jmin(0.4f, level * 2.0f)), c.x, c.y,
+                                               t.accent.withAlpha(0.0f), c.x + r * 1.8f, c.y, true));
+        g.fillEllipse(circle(r * 1.8f));
+        for (int i = 0; i < 72; ++i)   // rayons autour de l'anneau
+        {
+            const float a = juce::MathConstants<float>::twoPi * (float) i / 72.0f;
+            const float wobble = 0.5f + 0.5f * std::sin(a * 5.0f + time * 3.0f) * std::sin(a * 3.0f - time * 2.0f);
+            const float len = 3.0f + wobble * (active ? 4.0f + juce::jmin(1.0f, level * 6.0f) * r * 0.55f : 4.0f);
+            g.setColour(t.accent2.withAlpha(active ? 0.8f : 0.35f));
+            g.drawLine({ c.getPointOnCircumference(r + 6.0f, a), c.getPointOnCircumference(r + 6.0f + len, a) }, 1.6f);
+        }
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff262942), c.x, c.y - r, juce::Colour(0xff0a0b14), c.x, c.y + r, false));
         g.fillEllipse(circle(r));
-        if (skin.index == 3)
-        {
-            g.setColour(juce::Colours::white.withAlpha(0.5f));
-            g.fillEllipse(c.x - r * 0.62f, c.y - r * 0.86f, r * 1.24f, r * 0.7f);
-        }
+        g.setColour(active ? t.accent2 : t.accent);
+        g.drawEllipse(circle(r), 2.5f);
         g.setColour(juce::Colours::white);
-        if (count > 0)
+        if (count > 0) { g.setFont(fontOf(r, true)); g.drawText(juce::String(count), circle(r), juce::Justification::centred); }
+        else if (active) g.fillRoundedRectangle(circle(r * 0.34f), 4.0f);
+        else
         {
-            g.setFont(juce::Font(juce::FontOptions(r, juce::Font::bold)));
-            g.drawText(juce::String(count), circle(r), juce::Justification::centred);
-        }
-        else if (active) g.fillRoundedRectangle(circle(r * 0.36f), 4.0f);   // stop
-        else                                                         // micro
-        {
-            g.fillRoundedRectangle(c.x - r * 0.17f, c.y - r * 0.52f, r * 0.34f, r * 0.66f, r * 0.17f);
+            g.fillRoundedRectangle(c.x - r * 0.16f, c.y - r * 0.50f, r * 0.32f, r * 0.64f, r * 0.16f);
             juce::Path arc;
-            arc.addCentredArc(c.x, c.y - r * 0.10f, r * 0.34f, r * 0.40f, 0, juce::MathConstants<float>::halfPi,
+            arc.addCentredArc(c.x, c.y - r * 0.10f, r * 0.33f, r * 0.39f, 0, juce::MathConstants<float>::halfPi,
                               juce::MathConstants<float>::pi * 1.5f, true);
             g.strokePath(arc, juce::PathStrokeType(r * 0.08f));
-            g.fillRect(c.x - r * 0.04f, c.y + r * 0.30f, r * 0.08f, r * 0.20f);
-            g.fillRect(c.x - r * 0.20f, c.y + r * 0.47f, r * 0.40f, r * 0.08f);
+            g.fillRect(c.x - r * 0.04f, c.y + r * 0.29f, r * 0.08f, r * 0.19f);
+            g.fillRect(c.x - r * 0.19f, c.y + r * 0.45f, r * 0.38f, r * 0.08f);
         }
     }
 };
@@ -152,16 +194,16 @@ struct DragZone : juce::Component
     {
         const auto& t = skin.t();
         auto r = getLocalBounds().toFloat().reduced(2.0f);
-        skin.pill(g, r, ready ? t.accent2.withAlpha(0.85f) : t.panel);
+        skin.pill(g, r, ready ? t.accent : skin.button(), ready);
         if (ready)
         {
             g.setColour(juce::Colours::white.withAlpha(0.35f + 0.35f * std::sin(time * 3.0f)));
             g.drawRoundedRectangle(r.reduced(3.0f), juce::jmin(t.corner, 18.0f), 2.0f);
         }
-        g.setColour(ready ? (skin.index == 0 ? juce::Colour(0xff14052e) : juce::Colours::white)
+        g.setColour(ready ? juce::Colours::white
                           : t.text.withAlpha(0.4f));
-        g.setFont(juce::Font(juce::FontOptions(16.0f, juce::Font::bold)));
-        g.drawText(utf("Glisser le MIDI vers FL Studio  \xe2\x86\x92"), getLocalBounds(), juce::Justification::centred);
+        g.setFont(fontOf(14.0f, true, 0.12f));
+        g.drawText(utf("GLISSER LE MIDI VERS FL STUDIO  \xe2\x86\x92"), getLocalBounds(), juce::Justification::centred);
     }
     void mouseDown(const juce::MouseEvent&) override { started = false; }
     void mouseDrag(const juce::MouseEvent& e) override
@@ -213,24 +255,24 @@ struct ConnectPanel : juce::Component
         const auto& t = skin.t();
         g.fillAll(t.panel.withAlpha(1.0f));
         g.setColour(t.text);
-        g.setFont(juce::Font(juce::FontOptions(24.0f, juce::Font::bold)));
+        g.setFont(fontOf(22.0f, true));
         g.drawText(utf("Se connecter au t\xc3\xa9l\xc3\xa9phone"), 0, 16, getWidth(), 30, juce::Justification::centred);
 
         const auto ips = PhoneServer::addresses();
         if (! proc.phone.running() || ips.isEmpty())
         {
-            g.setFont(16.0f);
+            g.setFont(fontOf(16.0f));
             g.drawText(utf("Pas de r\xc3\xa9seau : v\xc3\xa9rifie le Wi-Fi puis rouvre ce panneau"),
                        getLocalBounds(), juce::Justification::centred);
             return;
         }
         const auto ip = ips[address % ips.size()];
         const int half = getWidth() / 2;
-        g.setFont(juce::Font(juce::FontOptions(17.0f, juce::Font::bold)));
+        g.setFont(fontOf(17.0f, true));
         g.drawText(utf("Page web (iPhone et Android)"), 0, 62, half + 90, 24, juce::Justification::centred);
         drawQr(g, proc.phone.webUrl(ip), { (half + 90 - 320) / 2, 94, 320, 320 });
         g.setColour(t.text.withAlpha(0.7f));
-        g.setFont(14.0f);
+        g.setFont(fontOf(14.0f));
         g.drawText(utf("Secours : appli Android"), half + 90, 110, half - 100, 20, juce::Justification::centred);
         drawQr(g, proc.phone.downloadUrl, { half + 90 + (half - 100 - 130) / 2, 138, 130, 130 });
         drawQr(g, proc.phone.pairUrl(ip), { half + 90 + (half - 100 - 130) / 2, 274, 130, 130 });
@@ -238,7 +280,7 @@ struct ConnectPanel : juce::Component
         g.drawText(utf("a. installer"), half + 90, 252, half - 100, 18, juce::Justification::centred);
         g.drawText(utf("b. associer"), half + 90, 406, half - 100, 18, juce::Justification::centred);
         g.setColour(t.text);
-        g.setFont(14.0f);
+        g.setFont(fontOf(14.0f));
         g.drawText(utf("M\xc3\xaame Wi-Fi pour le t\xc3\xa9l\xc3\xa9phone et le PC.  Adresse : ") + ip,
                    0, 430, getWidth(), 22, juce::Justification::centred);
         g.drawText(utf(proc.phoneTakes > 0 ? "\xe2\x9c\x93 Prise re\xc3\xa7ue ! Ferme ce panneau pour la voir"
@@ -247,10 +289,10 @@ struct ConnectPanel : juce::Component
     }
 };
 
-class Editor : public juce::AudioProcessorEditor, public juce::DragAndDropContainer, private juce::Timer
+class View : public juce::Component, public juce::DragAndDropContainer, private juce::Timer
 {
 public:
-    explicit Editor(Processor& owner) : AudioProcessorEditor(owner), proc(owner)
+    explicit View(Processor& owner) : proc(owner)
     {
         skin.apply(proc.theme);
         setLookAndFeel(&skin);
@@ -258,101 +300,78 @@ public:
         addAndMakeVisible(record);
         record.onClick = [this]
         {
-            if (proc.isRecording()) { proc.stopRecording(); shown.clear(); levels.clear(); }
-            else { proc.startRecording(); trail.clear(); levels.clear(); shown.clear(); }
+            if (proc.isRecording()) { proc.stopRecording(); levels.clear(); }
+            else { proc.startRecording(); trail.clear(); levels.clear(); }
+            shown.clear();
             refresh();
         };
 
         const char* noteNames[] = { "Do", "Do#", "R\xc3\xa9", "R\xc3\xa9#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si" };
         for (int i = 0; i < 12; ++i) key.addItem(utf(noteNames[i]), i + 1);
         key.addItem("Auto", 13);
+        scale.addItemList({ "Majeur", "Mineur" }, 1);
         const juce::StringArray snaps { "1/6 step", "1/4 step", "1/3 step", "1/2 step", "Step",
                                         "1/6 beat", "1/4 beat", "1/3 beat", "1/2 beat", "Beat", "Bar" };
         rhythm.addItemList(snaps, 1);
         kickGrid.addItemList(snaps, 1);
+        for (int i = 0; i < 5; ++i) themes.addItem(utf(themeAt(i).name), i + 1);
 
-        addAndMakeVisible(quantize);
-        quantize.onClick = [this] { proc.quantize = ! proc.quantize; refresh(); };
-
-        scale.addItemList({ "Majeur", "Mineur" }, 1);
-        for (int i = 0; i < 4; ++i) themes.addItem(utf(themeAt(i).name), i + 1);
-
-        auto setup = [this](juce::ComboBox& box, int& value)
+        auto combo = [this](juce::ComboBox& box, int& value)
         {
             addAndMakeVisible(box);
-            box.setSelectedId(value + 1, juce::dontSendNotification);
-            box.onChange = [this, &box, &value] { value = box.getSelectedId() - 1; skin.apply(proc.theme); sendLookAndFeelChange(); refresh(); };
+            box.onChange = [this, &box, &value]
+            { value = box.getSelectedId() - 1; skin.apply(proc.theme); sendLookAndFeelChange(); refresh(); };
         };
-        setup(key, proc.key); setup(scale, proc.scale); setup(rhythm, proc.rhythm); setup(themes, proc.theme);
-        setup(kickGrid, proc.kickGrid);
+        combo(key, proc.key); combo(scale, proc.scale); combo(rhythm, proc.rhythm);
+        combo(kickGrid, proc.kickGrid); combo(themes, proc.theme);
 
-        const char* modeNames[] = { "M\xc3\xa9lodie", "KickRoll" };
-        for (int i = 0; i < 2; ++i)
+        auto button = [this](juce::TextButton& b, const char* text, std::function<void()> action)
         {
-            modes2[i].setButtonText(utf(modeNames[i]));
-            addAndMakeVisible(modes2[i]);
-            modes2[i].onClick = [this, i] { proc.mode = i; refresh(); };
-        }
-        undo.setButtonText("Annuler");
-        redo.setButtonText(utf("R\xc3\xa9tablir"));
-        addAndMakeVisible(undo);
-        addAndMakeVisible(redo);
-        undo.onClick = [this] { proc.undo(); refresh(); };
-        redo.onClick = [this] { proc.redo(); refresh(); };
-
-        addAndMakeVisible(metronome);
-        metronome.setButtonText(utf("M\xc3\xa9tronome + d\xc3\xa9""compte"));
-        metronome.onClick = [this] { proc.metronome = metronome.getToggleState(); };
-
-        auto bar = [this](juce::Slider& s)
-        {
-            addAndMakeVisible(s);
-            s.setTextBoxStyle(juce::Slider::TextBoxRight, false, 82, 22);
+            b.setButtonText(utf(text));
+            addAndMakeVisible(b);
+            b.onClick = std::move(action);
         };
-        bar(tempo);
-        tempo.setRange(39, 260, 1);
-        tempo.textFromValueFunction = [](double v) { return v < 40 ? juce::String("Projet") : juce::String((int) v); };
-        tempo.valueFromTextFunction = [](const juce::String& t) { return t.getDoubleValue(); };
-        tempo.onValueChange = [this] { proc.userBpm = tempo.getValue() < 40 ? 0.0 : tempo.getValue(); };
-        addAndMakeVisible(calibrate);
-        calibrate.setButtonText("Calibrer");
-        calibrate.setTooltip("Enregistre un son sur chaque clic, puis appuie ici");
-        calibrate.onClick = [this]
+        button(modes2[0], "M\xc3\x89LODIE", [this] { proc.mode = 0; refresh(); });
+        button(modes2[1], "KICKROLL", [this] { proc.mode = 1; refresh(); });
+        const char* names[] = { "OFF", "MEDIUM", "HARD" };
+        for (int i = 0; i < 3; ++i) button(correction[i], names[i], [this, i] { proc.correction = i; refresh(); });
+        button(undo, "ANNULER", [this] { proc.undo(); refresh(); });
+        button(redo, "R\xc3\x89TABLIR", [this] { proc.redo(); refresh(); });
+        button(listen, "\xe2\x96\xb6  \xc3\x89""COUTER", [this] { proc.togglePreview(); refresh(); });
+        button(quantize, "QUANTIZE", [this] { proc.quantize = ! proc.quantize; refresh(); });
+        button(connect, "T\xc3\x89L\xc3\x89PHONE", [this] { proc.phone.start(); panel.setVisible(true); panel.toFront(false); });
+        button(calibrate, "CALIBRER", [this]
         {
             const double ms = h2m::measureLatency(proc.notes, proc.bpm);
             if (ms >= 0 && proc.offsetBeats >= 0) { proc.latencyMs = std::round(ms); sync(); refresh(); }
             else juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Calibrer",
                 utf("Active le m\xc3\xa9tronome, enregistre un son court sur chaque clic (au moins 4), puis appuie sur Calibrer."), "OK", this);
-        };
-        bar(latency);
-        latency.setRange(0, 200, 1);
-        latency.textFromValueFunction = [](double v) { return juce::String((int) v) + " ms"; };
-        latency.valueFromTextFunction = [](const juce::String& t) { return t.retainCharacters("0123456789").getDoubleValue(); };
-        latency.onValueChange = [this] { proc.latencyMs = latency.getValue(); refresh(); };
-        sync();
+        });
 
-        const char* modes[] = { "Off", "Medium", "Hard" };
-        for (int i = 0; i < 3; ++i)
+        auto toggle = [this](juce::ToggleButton& b, const char* text, std::function<void()> action)
         {
-            correction[i].setButtonText(modes[i]);
-            addAndMakeVisible(correction[i]);
-            correction[i].onClick = [this, i] { proc.correction = i; refresh(); };
-        }
+            b.setButtonText(utf(text));
+            addAndMakeVisible(b);
+            b.onClick = std::move(action);
+        };
+        toggle(metronome, "M\xc3\x89TRONOME", [this] { proc.metronome = metronome.getToggleState(); });
+        toggle(follow, "SUIVRE PLAY DE FL", [this] { proc.followHost = follow.getToggleState(); });
 
-        addAndMakeVisible(strength);
-        strength.setRange(0, 100, 1);
-        strength.setValue(proc.strength * 100.0, juce::dontSendNotification);
-        strength.setTextValueSuffix(" %");
-        strength.setTextBoxStyle(juce::Slider::TextBoxRight, false, 60, 22);
+        auto knob = [this](juce::Slider& s, double lo, double hi, std::function<juce::String(double)> show)
+        {
+            addAndMakeVisible(s);
+            s.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+            s.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 70, 18);
+            s.setRange(lo, hi, 1);
+            s.textFromValueFunction = std::move(show);
+            s.valueFromTextFunction = [](const juce::String& text) { return text.retainCharacters("0123456789").getDoubleValue(); };
+        };
+        knob(strength, 0, 100, [](double v) { return juce::String((int) v) + " %"; });
+        knob(tempo, 39, 260, [](double v) { return v < 40 ? juce::String("Projet") : juce::String((int) v); });
+        knob(latency, 0, 200, [](double v) { return juce::String((int) v) + " ms"; });
         strength.onValueChange = [this] { proc.strength = strength.getValue() / 100.0; refresh(); };
-
-        addAndMakeVisible(listen);
-        listen.onClick = [this] { proc.togglePreview(); refresh(); };
-
-        addAndMakeVisible(follow);
-        follow.setButtonText("Suivre Play de FL");
-        follow.setToggleState(proc.followHost, juce::dontSendNotification);
-        follow.onClick = [this] { proc.followHost = follow.getToggleState(); };
+        tempo.onValueChange = [this] { proc.userBpm = tempo.getValue() < 40 ? 0.0 : tempo.getValue(); };
+        latency.onValueChange = [this] { proc.latencyMs = latency.getValue(); refresh(); };
 
         addAndMakeVisible(drag);
         drag.onDrag = [this]
@@ -360,26 +379,18 @@ public:
             const auto file = proc.writeMidi();
             performExternalDragDropOfFiles({ file.getFullPathName() }, false, this);
         };
-
-        addAndMakeVisible(connect);
-        connect.setButtonText(utf("Se connecter"));
-        connect.onClick = [this]
-        {
-            proc.phone.start();
-            panel.setVisible(true);
-            panel.toFront(false);
-        };
         addChildComponent(panel);
 
         juce::Random random(7);
         for (auto& p : particles) p = { random.nextFloat(), random.nextFloat(), random.nextFloat() };
 
-        setSize(900, 640);
+        setSize(1000, 680);
+        sync();
         refresh();
         startTimerHz(30);
     }
 
-    ~Editor() override { setLookAndFeel(nullptr); }
+    ~View() override { setLookAndFeel(nullptr); }
 
     // Correction a la souris : glisser une note de haut en bas, double-clic pour la supprimer.
     void mouseDown(const juce::MouseEvent& e) override
@@ -441,112 +452,179 @@ public:
 
     void resized() override
     {
-        themes.setBounds(getWidth() - 176, 12, 164, 30);
-        connect.setBounds(getWidth() - 340, 12, 154, 30);
         panel.setBounds(getLocalBounds());
-        for (int i = 0; i < 2; ++i) modes2[i].setBounds(220 + i * 112, 12, 108, 30);
-
-        recordCard = { 12, 54, 160, 208 };
-        notesCard = { 180, 54, 250, 208 };
-        quantCard = { 438, 54, 250, 208 };
-        tempoCard = { 696, 54, 192, 208 };
-
-        record.setBounds(20, 76, 144, 144);
-        listen.setBounds(22, 224, 140, 30);
-
-        key.setBounds(250, 86, 168, 30);
-        scale.setBounds(250, 122, 168, 30);
-        for (int i = 0; i < 3; ++i) correction[i].setBounds(192 + i * 76, 180, 74, 30);
-        follow.setBounds(186, 222, 238, 30);
-
-        quantize.setBounds(450, 84, 226, 46);
-        rhythm.setBounds(510, 140, 166, 30);
-        kickGrid.setBounds(510, 140, 166, 30);
-        strength.setBounds(446, 196, 232, 28);
-
-        metronome.setBounds(704, 82, 176, 30);
-        tempo.setBounds(704, 134, 176, 28);
-        latency.setBounds(704, 186, 176, 26);
-        calibrate.setBounds(806, 160, 74, 24);
-        undo.setBounds(704, 222, 86, 30);
-        redo.setBounds(794, 222, 86, 30);
-
-        roll = { 12, 270, getWidth() - 24, 306 };
-        drag.setBounds(12, 584, getWidth() - 24, 46);
+        // en-tete
+        for (int i = 0; i < 2; ++i) modes2[i].setBounds(214 + i * 104, 11, 104, 34);
+        undo.setBounds(440, 11, 90, 34);
+        redo.setBounds(530, 11, 90, 34);
+        connect.setBounds(700, 11, 124, 34);
+        themes.setBounds(830, 11, 158, 34);
+        // barre d'outils
+        listen.setBounds(12, 60, 130, 36);
+        follow.setBounds(154, 62, 184, 32);
+        key.setBounds(776, 60, 94, 36);
+        scale.setBounds(874, 60, 114, 36);
+        // orbe et ecran
+        record.setBounds(14, 140, 176, 176);
+        screen = { 202, 104, getWidth() - 214, 376 };
+        roll = screen.withTrimmedTop(58);
+        // modules
+        noteCard = { 12, 490, 316, 128 };
+        quantCard = { 336, 490, 316, 128 };
+        tempoCard = { 660, 490, 328, 128 };
+        for (int i = 0; i < 3; ++i) correction[i].setBounds(22 + i * 99, 528, 98, 38);
+        quantize.setBounds(346, 524, 190, 42);
+        rhythm.setBounds(346, 570, 190, 36);
+        kickGrid.setBounds(346, 570, 190, 36);
+        strength.setBounds(554, 510, 84, 86);
+        metronome.setBounds(672, 526, 140, 30);
+        calibrate.setBounds(672, 564, 130, 34);
+        tempo.setBounds(816, 510, 80, 86);
+        latency.setBounds(900, 510, 80, 86);
+        drag.setBounds(12, 626, getWidth() - 24, 46);
     }
 
     void paintCard(juce::Graphics& g, juce::Rectangle<int> card, const juce::String& title)
     {
         const auto& t = skin.t();
         const auto r = card.toFloat();
+        g.setColour(juce::Colours::black.withAlpha(0.25f));
+        g.fillRoundedRectangle(r.translated(0, 3), t.corner + 2);
         g.setColour(t.panel);
-        g.fillRoundedRectangle(r, t.corner + 2.0f);
-        g.setColour(t.accent.withAlpha(0.45f));
-        g.drawRoundedRectangle(r, t.corner + 2.0f, 1.0f);
-        g.setColour(t.accent);
-        g.fillRoundedRectangle(r.getX() + 12, r.getY() + 9, 4.0f, 14.0f, 2.0f);
+        g.fillRoundedRectangle(r, t.corner + 2);
+        g.setColour(t.accent.withAlpha(0.22f));
+        g.fillRoundedRectangle(r.withHeight(26.0f), t.corner + 2);
+        g.setColour(t.text.withAlpha(0.14f));
+        g.drawRoundedRectangle(r, t.corner + 2, 1.0f);
         g.setColour(t.text);
-        g.setFont(juce::Font(juce::FontOptions(13.0f, juce::Font::bold)));
-        g.drawText(title, card.getX() + 22, card.getY() + 7, card.getWidth() - 30, 18, juce::Justification::centredLeft);
+        g.setFont(fontOf(11.5f, true, 0.18f));
+        g.drawText(title, card.getX() + 12, card.getY() + 4, card.getWidth() - 20, 18, juce::Justification::centredLeft);
     }
 
     void paint(juce::Graphics& g) override
     {
         const auto& t = skin.t();
         paintBackground(g);
+        if (proc.theme == 4)   // lueur lente derriere l'interface
+        {
+            const float x = (float) getWidth() * (0.5f + 0.3f * std::sin(time * 0.25f));
+            g.setGradientFill(juce::ColourGradient(t.accent.withAlpha(0.22f), x, (float) getHeight(),
+                                                   t.accent.withAlpha(0.0f), x + 420.0f, (float) getHeight() - 250.0f, true));
+            g.fillAll();
+        }
+        g.setColour(t.panel);
+        g.fillRect(0, 0, getWidth(), 56);
+        g.setColour(t.accent.withAlpha(0.5f));
+        g.fillRect(0, 55, getWidth(), 1);
 
-        g.setColour(proc.theme == 3 || proc.theme == 2 ? t.text : t.accent2);
-        g.setFont(juce::Font(juce::FontOptions(28.0f, juce::Font::bold)));
-        g.drawText("CHANTONNE", 16, 10, 200, 32, juce::Justification::centredLeft);
+        // logo
+        g.setColour(t.accent);
+        for (int i = 0; i < 5; ++i)
+        {
+            const float h = 6.0f + 16.0f * std::abs(std::sin((float) i * 1.3f + time * 2.0f));
+            g.fillRoundedRectangle(16.0f + (float) i * 6.0f, 28.0f - h * 0.5f, 3.5f, h, 1.7f);
+        }
+        g.setColour(t.text);
+        g.setFont(fontOf(21.0f, true, 0.14f));
+        g.drawText("CHANTONNE", 52, 14, 160, 28, juce::Justification::centredLeft);
 
         const bool kick = proc.mode == 1;
-        paintCard(g, recordCard, "PRISE");
-        paintCard(g, notesCard, kick ? "KICKROLL" : "NOTES");
+        g.setColour(t.text.withAlpha(0.6f));
+        g.setFont(fontOf(11.0f, true, 0.12f));
+        if (! kick) g.drawText(utf("TONALIT\xc3\x89"), 664, 60, 102, 36, juce::Justification::centredRight);
+
+        // colonne de gauche : orbe, etat, niveau
+        g.setColour(t.panel);
+        g.fillRoundedRectangle(12, 104, 180, 376, t.corner + 2);
+        g.setColour(t.text);
+        g.setFont(fontOf(13.0f, true, 0.14f));
+        const char* state = proc.isRecording() ? (proc.countIn > 0 ? "D\xc3\x89""COMPTE" : "J'\xc3\x89""COUTE") : "CHANTE";
+        g.drawText(utf(state), 12, 322, 180, 20, juce::Justification::centred);
+        g.setColour(t.text.withAlpha(0.55f));
+        g.setFont(fontOf(12.0f));
+        g.drawFittedText(utf(kick ? "Bruits de bouche courts : chaque coup devient un kick."
+                                  : "Fredonne ta m\xc3\xa9lodie, note par note."), 24, 346, 156, 48, juce::Justification::centred, 3);
+        g.drawText("MICRO", 12, 410, 180, 16, juce::Justification::centred);
+        const float db = juce::jlimit(0.0f, 1.0f, (juce::Decibels::gainToDecibels(record.level) + 48.0f) / 48.0f);
+        for (int i = 0; i < 20; ++i)
+        {
+            g.setColour((float) i / 20.0f < db ? (i > 16 ? juce::Colour(0xffff5470) : t.accent2) : t.text.withAlpha(0.12f));
+            g.fillRoundedRectangle(32.0f + (float) i * 7.0f, 434.0f, 5.0f, 14.0f, 1.5f);
+        }
+
+        // ecran central
+        g.setColour(t.screen);
+        g.fillRoundedRectangle(screen.toFloat(), t.corner + 2);
+        {
+            juce::Graphics::ScopedSaveState save(g);
+            g.reduceClipRegion(screen.reduced(2));
+            paintWave(g);
+            if (proc.isRecording()) { if (kick) paintHits(g); else paintLive(g); }
+            else if (shown.empty())
+            {
+                boxes.clear();
+                g.setColour(t.text.withAlpha(0.55f));
+                g.setFont(fontOf(17.0f, true, 0.06f));
+                g.drawText(utf(proc.recordedSeconds() > 0 ? "Aucune note d\xc3\xa9tect\xc3\xa9""e : v\xc3\xa9rifie le micro"
+                                                          : "Clique sur l'orbe et chantonne"), roll, juce::Justification::centred);
+            }
+            else paintNotes(g);
+        }
+        g.setColour(t.text.withAlpha(0.16f));
+        g.drawRoundedRectangle(screen.toFloat(), t.corner + 2, 1.0f);
+
+        paintCard(g, noteCard, kick ? "KICKROLL" : "JUSTESSE");
         paintCard(g, quantCard, "QUANTIZE");
         paintCard(g, tempoCard, "TEMPO");
-
-        g.setColour(t.text.withAlpha(0.75f));
-        g.setFont(13.0f);
-        auto label = [&](const char* text, int x, int y, int w) { g.drawText(utf(text), x, y, w, 30, juce::Justification::centredLeft); };
+        g.setColour(t.text.withAlpha(0.6f));
+        g.setFont(fontOf(12.0f));
         if (kick)
-        {
-            g.drawFittedText(utf("Bruits de bouche courts.\nPas de hauteur : chaque coup devient un kick (C5)."),
-                             192, 90, 226, 90, juce::Justification::centred, 4);
-        }
+            g.drawFittedText(utf("Pas de hauteur ici : seul le rythme compte. Les kicks sortent sur C5."),
+                             24, 524, 292, 80, juce::Justification::centred, 3);
         else
         {
-            label("Tonalit\xc3\xa9", 192, 86, 60);
-            label("Gamme", 192, 122, 60);
-            label("Justesse", 192, 153, 120);
+            const char* help[] = { "Note chromatique la plus proche", "Rattrape les notes un peu fausses", "Tout est ramen\xc3\xa9 dans la gamme" };
+            g.drawText(utf(help[juce::jlimit(0, 2, proc.correction)]), 22, 576, 296, 24, juce::Justification::centred);
         }
-        label("Grille", 452, 140, 56);
-        label("Force du calage", 452, 172, 160);
-        label("BPM", 708, 109, 100);
-        label("Retard micro", 708, 157, 96);
-
-        g.setColour(t.panel);
-        g.fillRoundedRectangle(roll.toFloat(), t.corner);
-        g.setColour(t.accent.withAlpha(0.5f));
-        g.drawRoundedRectangle(roll.toFloat(), t.corner, 1.5f);
-
-        juce::Graphics::ScopedSaveState save(g);
-        g.reduceClipRegion(roll.reduced(2));
-        if (proc.isRecording()) { if (proc.mode == 1) paintHits(g); else paintLive(g); }
-        else if (shown.empty())
-        {
-            boxes.clear();
-            g.setColour(t.text.withAlpha(0.6f));
-            g.setFont(18.0f);
-            g.drawText(utf(proc.recordedSeconds() > 0 ? "Aucune note d\xc3\xa9tect\xc3\xa9""e : v\xc3\xa9rifie le micro"
-                                                      : "Clique sur le micro et chantonne"),
-                       roll, juce::Justification::centred);
-        }
-        else paintNotes(g);
+        g.setFont(fontOf(10.5f, true, 0.14f));
+        g.drawText("FORCE", 554, 596, 84, 16, juce::Justification::centred);
+        g.drawText("BPM", 816, 596, 80, 16, juce::Justification::centred);
+        g.drawText("RETARD", 900, 596, 80, 16, juce::Justification::centred);
     }
 
 private:
     struct Particle { float x, y, size; };
-    struct View { float start, end, pitch, born; int target; };
+    struct View_ { float start, end, pitch, born; int target; };
+
+    // Forme d'onde de la prise, alignee sur les temps du piano roll.
+    void paintWave(juce::Graphics& g)
+    {
+        const auto& t = skin.t();
+        const auto area = screen.withHeight(56).reduced(8, 5).toFloat();
+        g.setColour(t.text.withAlpha(0.1f));
+        g.fillRect((float) screen.getX(), (float) screen.getY() + 57.0f, (float) screen.getWidth(), 1.0f);
+        if (proc.wave.empty() || proc.notes.empty() || proc.isRecording())
+        {
+            g.setColour(t.accent2.withAlpha(0.35f));
+            g.fillRect(area.getX(), area.getCentreY(), area.getWidth(), 1.0f);
+            return;
+        }
+        const double perSec = proc.bpm / 60.0;
+        const double shift = proc.offsetBeats >= 0 ? proc.offsetBeats - proc.latencyMs / 1000.0 * perSec
+                                                   : -proc.notes.front().start * perSec;
+        float loud = 0.001f;
+        for (float v : proc.wave) loud = juce::jmax(loud, v);
+        const float left = area.getX() + 44.0f;
+        for (size_t i = 0; i < proc.wave.size(); ++i)
+        {
+            const double beat = (double) i / (double) proc.wave.size() * proc.waveSeconds * perSec + shift;
+            const float x = left + (float) beat * beatWidth;
+            if (x < left - 1 || x > area.getRight()) continue;
+            const float h = juce::jmax(1.0f, proc.wave[i] / loud * area.getHeight());
+            g.setColour(t.accent2.interpolatedWith(t.accent, proc.wave[i] / loud).withAlpha(0.85f));
+            g.fillRect(x, area.getCentreY() - h * 0.5f, 1.4f, h);
+        }
+    }
 
     int noteAt(juce::Point<float> p) const
     {
@@ -565,7 +643,7 @@ private:
 
         if (proc.theme == 0)   // soleil et grille retro
         {
-            const float horizon = h * 0.42f;
+            const float horizon = h * 0.62f;
             g.setGradientFill(juce::ColourGradient(juce::Colour(0xffffd23f), 0, horizon - 110, t.accent, 0, horizon, false));
             {
                 juce::Graphics::ScopedSaveState save(g);
@@ -669,7 +747,7 @@ private:
             g.setColour(t.accent);
             g.fillEllipse(head - s, y - s, s * 2, s * 2);
             g.setColour(t.text);
-            g.setFont(juce::Font(juce::FontOptions(54.0f, juce::Font::bold)));
+            g.setFont(fontOf(54.0f, true));
             g.drawText(noteName(juce::roundToInt(trail.back())), roll.reduced(20, 10), juce::Justification::topRight);
         }
     }
@@ -682,13 +760,14 @@ private:
         rhythm.setSelectedId(proc.rhythm + 1, juce::dontSendNotification);
         kickGrid.setSelectedId(proc.kickGrid + 1, juce::dontSendNotification);
         themes.setSelectedId(proc.theme + 1, juce::dontSendNotification);
+        skin.apply(proc.theme);
+        sendLookAndFeelChange();
         strength.setValue(proc.strength * 100.0, juce::dontSendNotification);
         tempo.setValue(proc.userBpm > 0 ? proc.userBpm : 39, juce::dontSendNotification);
         latency.setValue(proc.latencyMs, juce::dontSendNotification);
         metronome.setToggleState(proc.metronome, juce::dontSendNotification);
-        tempo.updateText();
-        latency.updateText();
         follow.setToggleState(proc.followHost, juce::dontSendNotification);
+        for (auto* s : { &strength, &tempo, &latency }) s->updateText();
         seen = proc.revision;
     }
 
@@ -697,7 +776,7 @@ private:
         static const char* names[] = { "Do", "Do#", "R\xc3\xa9", "R\xc3\xa9#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si" };
         return utf(names[((midi % 12) + 12) % 12]);
     }
-
+    static juce::String fullName(int midi) { return noteName(midi) + juce::String(midi / 12); }   // octaves comme dans FL
     void paintNotes(juce::Graphics& g)
     {
         const auto& t = skin.t();
@@ -736,8 +815,8 @@ private:
             if (rowH >= 11 && ! proc.takeIsKick)
             {
                 g.setColour(black ? juce::Colours::white : juce::Colour(0xff25252b));
-                g.setFont(juce::jmin(11.0f, rowH - 2.0f));
-                g.drawText(noteName(p), juce::Rectangle<float>(keys + 2, y, 34.0f, rowH - 1.0f), juce::Justification::centredRight);
+                g.setFont(fontOf(juce::jmin(11.0f, rowH - 2.0f)));
+                g.drawText(n == 0 ? fullName(p) : noteName(p), juce::Rectangle<float>(keys + 2, y, 34.0f, rowH - 1.0f), juce::Justification::centredRight);
             }
         }
         // grille : pas de quantize, temps, mesures
@@ -754,7 +833,7 @@ private:
             if (bar)
             {
                 g.setColour(t.text.withAlpha(0.8f));
-                g.setFont(12.0f);
+                g.setFont(fontOf(12.0f));
                 g.drawText(juce::String(b / 4 + 1), (int) x + 3, (int) ruler, 30, 16, juce::Justification::centredLeft);
             }
         }
@@ -772,16 +851,16 @@ private:
                 g.setColour(t.accent2.withAlpha(0.35f));
                 g.fillRoundedRectangle(n.expanded(6.0f), t.corner);
             }
-            skin.pill(g, n, playing ? t.accent2 : t.accent);
+            skin.pill(g, n, playing ? t.accent2 : t.accent, playing);
             if (n.getWidth() > 28 && rowH > 11)
             {
                 g.setColour(juce::Colours::white);
-                g.setFont(juce::jmin(13.0f, rowH - 2.0f));
-                g.drawText(proc.takeIsKick ? juce::String() : noteName(v.target), n, juce::Justification::centred);
+                g.setFont(fontOf(juce::jmin(13.0f, rowH - 2.0f)));
+                g.drawText(proc.takeIsKick ? juce::String() : fullName(v.target), n, juce::Justification::centred);
             }
         }
         g.setColour(t.text.withAlpha(0.55f));
-        g.setFont(12.0f);
+        g.setFont(fontOf(12.0f));
         juce::String info = utf("Glisse une note (ou son bord droit), double-clic pour supprimer");
         if (! proc.takeIsKick && proc.key == 12)
         {
@@ -840,7 +919,7 @@ private:
         for (int i = 0; i < 3; ++i) correction[i].setToggleState(proc.correction == i, juce::dontSendNotification);
         const bool has = ! proc.isRecording() && ! proc.notes.empty();
         listen.setEnabled(has);
-        listen.setButtonText(utf(proc.isPreviewing() ? "\xe2\x96\xa0  Arr\xc3\xaater" : "\xe2\x96\xb6  \xc3\x89""couter"));
+        listen.setButtonText(utf(proc.isPreviewing() ? "\xe2\x96\xa0  ARR\xc3\x8aTER" : "\xe2\x96\xb6  \xc3\x89""COUTER"));
         listen.setToggleState(proc.isPreviewing(), juce::dontSendNotification);
         drag.ready = has;
         repaint();
@@ -860,7 +939,7 @@ private:
         }
         animateNotes();
         const bool has = ! proc.isRecording() && ! proc.notes.empty();
-        listen.setButtonText(utf(proc.isPreviewing() ? "\xe2\x96\xa0  Arr\xc3\xaater" : "\xe2\x96\xb6  \xc3\x89""couter"));
+        listen.setButtonText(utf(proc.isPreviewing() ? "\xe2\x96\xa0  ARR\xc3\x8aTER" : "\xe2\x96\xb6  \xc3\x89""COUTER"));
         listen.setToggleState(proc.isPreviewing(), juce::dontSendNotification);
         drag.ready = has;
         listen.setEnabled(has);   // aussi apres une prise recue du telephone
@@ -878,27 +957,44 @@ private:
     Skin skin;
     RecordButton record { skin };
     DragZone drag { skin };
-    juce::ComboBox key, scale, rhythm, themes;
+    ConnectPanel panel { proc, skin };
+    juce::ComboBox key, scale, rhythm, kickGrid, themes;
     juce::TextButton correction[3], listen, connect, modes2[2], undo, redo, quantize, calibrate;
-    juce::ComboBox kickGrid;
-    juce::ToggleButton metronome;
-    juce::Slider tempo, latency;
-    std::vector<float> levels;
+    juce::Slider strength, tempo, latency;
+    juce::ToggleButton follow, metronome;
+    juce::Rectangle<int> screen, roll, noteCard, quantCard, tempoCard;
+    std::vector<View_> shown;
+    std::vector<float> trail, levels;
+    std::vector<juce::Rectangle<float>> boxes;
     std::vector<int> sources;
     std::vector<h2m::Note> before;
     h2m::Note original { 0, 0, 0, 0 };
-    bool resizing = false, changed = false;
-    float beatWidth = 40.0f, frozenBeatW = 40.0f;
-    int seen = 0;
-    ConnectPanel panel { proc, skin };
-    juce::Slider strength;
-    juce::ToggleButton follow;
-    juce::Rectangle<int> roll, recordCard, notesCard, quantCard, tempoCard;
-    std::vector<View> shown;
-    std::vector<float> trail;
-    std::vector<juce::Rectangle<float>> boxes;
-    int grabbed = -1, grabbedPitch = 60;
-    float rowHeight = 20.0f, frozenRowH = 20.0f, frozenMiddle = 60.0f;
     Particle particles[34] {};
-    float time = 0.0f;
+    int grabbed = -1, grabbedPitch = 60, seen = 0;
+    bool resizing = false, changed = false;
+    float rowHeight = 20.0f, frozenRowH = 20.0f, frozenMiddle = 60.0f, beatWidth = 40.0f, frozenBeatW = 40.0f, time = 0.0f;
+};
+
+// Fenetre redimensionnable : la vue est simplement mise a l'echelle.
+class Editor : public juce::AudioProcessorEditor
+{
+public:
+    explicit Editor(Processor& owner) : AudioProcessorEditor(owner), proc(owner), view(owner)
+    {
+        addAndMakeVisible(view);
+        const int width = proc.uiWidth;
+        setResizable(true, true);
+        setResizeLimits(800, 544, 1800, 1224);
+        getConstrainer()->setFixedAspectRatio(1000.0 / 680.0);
+        setSize(width, width * 680 / 1000);
+    }
+    void resized() override
+    {
+        view.setTransform(juce::AffineTransform::scale((float) getWidth() / 1000.0f));
+        proc.uiWidth = getWidth();
+    }
+
+private:
+    Processor& proc;
+    View view;
 };

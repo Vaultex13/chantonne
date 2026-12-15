@@ -35,6 +35,9 @@ public:
     std::atomic<int> countIn { 0 };          // temps restants avant le debut de la prise
     bool takeIsKick = false;
     bool quantize = true;
+    int uiWidth = 1000;             // taille de la fenetre
+    std::vector<float> wave;        // forme d'onde de la derniere prise
+    double waveSeconds = 0.0;
 
     // Pas de la grille en temps (noires), avec les noms de FL Studio.
     double grid() const
@@ -62,7 +65,7 @@ public:
         else h2m::detectKey(notes, k, minor);
     }
 
-    int theme = 0;
+    int theme = 4;
     bool followHost = true;
     std::atomic<float> micLevel { 0.0f };
     std::atomic<double> playBeat { -1.0 };   // tete de lecture de la preecoute (< 0 : rien)
@@ -256,6 +259,7 @@ public:
         received = false;
         previewing = false;
         notes.clear();
+        wave.clear();
         publish();
         recording = false;
         written = 0;
@@ -326,6 +330,7 @@ public:
             out.writeFloat(n.pitch); out.writeFloat(n.level); out.writeInt(n.manual);
         }
         out.writeInt(quantize ? 1 : 0);
+        out.writeInt(uiWidth);
     }
     void setStateInformation(const void* data, int size) override
     {
@@ -354,6 +359,8 @@ public:
             rhythm = old[juce::jlimit(0, 5, rhythm)];
             kickGrid = juce::jlimit(0, 10, kickGrid - 1);
         }
+        if (! in.isExhausted()) uiWidth = juce::jlimit(800, 1800, in.readInt());
+        wave.clear();
         received = ! notes.empty();
         undoStack.clear(); redoStack.clear();
         publish();
@@ -392,6 +399,13 @@ private:
     void analyse(const float* audio, int size, double rate)
     {
         takeIsKick = mode == 1;
+        wave.assign(900, 0.0f);
+        waveSeconds = size / rate;
+        for (int i = 0; i < size; ++i)
+        {
+            auto& w = wave[(size_t) ((double) i * 900.0 / size)];
+            w = juce::jmax(w, std::abs(audio[i]));
+        }
         notes = takeIsKick ? h2m::detectHits(audio, size, rate) : h2m::detect(audio, size, rate);
         publish();
     }

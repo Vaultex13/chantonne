@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-title" content="Chantonne">
+<meta name="theme-color" content="#14052e">
+<title>Chantonne</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { min-height: 100vh; font-family: system-ui, sans-serif; color: #fff; text-align: center;
+         background: linear-gradient(#14052e, #5b1466) fixed; display: flex; flex-direction: column;
+         align-items: center; justify-content: center; gap: 22px; padding: 24px; }
+  h1 { color: #23e6ff; letter-spacing: 4px; }
+  #rec { width: 210px; height: 210px; border-radius: 50%; border: 0; color: #fff; font-size: 30px; font-weight: 700;
+         background: radial-gradient(circle at 35% 30%, #ff7ac8, #e0187f);
+         box-shadow: 0 0 0 calc(10px + var(--v, 0px)) rgba(255,47,168,.25); }
+  #rec.on { background: #c62828; }
+  #rec:disabled { opacity: .35; }
+  #send { width: 100%; max-width: 320px; padding: 18px; border: 0; border-radius: 14px; font-size: 20px;
+          font-weight: 700; background: #23e6ff; color: #14052e; }
+  [hidden] { display: none !important; }
+  p { font-size: 17px; min-height: 48px; max-width: 340px; }
+  audio { width: 100%; max-width: 320px; }
+</style>
+</head>
+<body>
+  <h1>CHANTONNE</h1>
+  <button id="rec">REC</button>
+  <p id="status"></p>
+  <audio id="player" controls hidden></audio>
+  <button id="send" hidden>Envoyer au PC</button>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var rec = $('rec'), send = $('send'), status = $('status'), player = $('player');
+  var pc = null, recorder = null, stream = null, context = null, meter = 0, take = null, popup = null, timer = 0;
+
+  // L'adresse du PC arrive dans le QR code (#h=..&p=..&c=..). Seules les adresses locales sont acceptees.
+  function read(text) {
+    var q = new URLSearchParams(text), h = q.get('h'), p = q.get('p'), c = q.get('c');
+    var local = /^(10\.\d+|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d+\.\d+$|^127\.0\.0\.1$/;
+    return h && local.test(h) && /^\d{2,5}$/.test(p) && /^\d{8}$/.test(c) ? { h: h, p: p, c: c } : null;
+  }
+  pc = read(location.hash.slice(1));
+  try {
+    if (pc) localStorage.setItem('pc', location.hash.slice(1));
+    else pc = read(localStorage.getItem('pc') || '');
+  } catch (e) {}
+  status.textContent = pc ? 'Touche le bouton et chantonne' : 'Scanne le QR code de Chantonne pour associer ton PC';
+
+  function finish() {
+    clearInterval(meter);
+    rec.style.removeProperty('--v');
+    stream.getTracks().forEach(function (t) { t.stop(); });
+  }
+
+  rec.onclick = function () {
+    if (recorder && recorder.state === 'recording') { recorder.stop(); return; }
+    send.hidden = true; player.hidden = true;
+    if (!navigator.mediaDevices || !window.MediaRecorder) { status.textContent = "Ce navigateur ne permet pas d'enregistrer"; return; }
+    context = context || new (window.AudioContext || window.webkitAudioContext)();
+    context.resume();
+    navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } })
+      .then(function (s) {
+        stream = s;
+        var chunks = [], start = Date.now(), analyser = context.createAnalyser(), data = new Uint8Array(512);
+        analyser.fftSize = 512;
+        context.createMediaStreamSource(s).connect(analyser);
+        recorder = new MediaRecorder(s);
+        recorder.ondataavailable = function (e) { if (e.data.size) chunks.push(e.data); };
+        recorder.onstop = function () {
+          finish();
+          rec.className = ''; rec.textContent = 'REC';
+          convert(new Blob(chunks, { type: recorder.mimeType }));
+        };
+        recorder.start();
+        rec.className = 'on'; rec.textContent = 'STOP';
+        meter = setInterval(function () {
+          analyser.getByteTimeDomainData(data);
+          var peak = 0;
+          for (var i = 0; i < data.length; i++) peak = Math.max(peak, Math.abs(data[i] - 128));
+          rec.style.setProperty('--v', (peak / 3) + 'px');
+          var s = Math.floor((Date.now() - start) / 1000);
+          status.textContent = 'Enregistrement... ' + s + ' s';
+          if (s >= 120) recorder.stop();
+        }, 60);
+      })
+      .catch(function () { status.textContent = "Autorise le micro pour ce site, puis réessaie"; });
+  };
+
+  // Vers 16 bits mono 44100 Hz, le format attendu par le plugin.
+  function convert(blob) {
+    status.textContent = 'Préparation...';
+    player.src = URL.createObjectURL(blob);
+    blob.arrayBuffer().then(function (buffer) {
+      return new Promise(function (ok, no) { context.decodeAudioData(buffer, ok, no); });
+    }).then(function (audio) {
+      var Offline = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+      var off = new Offline(1, Math.min(Math.ceil(audio.duration * 44100), 44100 * 120), 44100);
+      var source = off.createBufferSource();
+      source.buffer = audio; source.connect(off.destination); source.start();
+      return off.startRendering();
+    }).then(function (audio) {
+      var f = audio.getChannelData(0);
+      take = new Int16Array(f.length);
+      for (var i = 0; i < f.length; i++) take[i] = Math.max(-1, Math.min(1, f[i])) * 32767;
+      player.hidden = false; send.hidden = !pc;
+      status.textContent = pc ? 'Réécoute, puis envoie' : 'Scanne le QR code pour associer ton PC';
+    }).catch(function () { status.textContent = 'Impossible de lire la prise, recommence'; });
+  }
+
+  // La page est en HTTPS et le PC en HTTP : on passe par un petit onglet servi par le PC.
+  send.onclick = function () {
+    popup = window.open('http://' + pc.h + ':' + pc.p + '/relay?c=' + pc.c, 'chantonne');
+    status.textContent = popup ? 'Envoi...' : 'Autorise les fenêtres pop-up pour ce site';
+    clearTimeout(timer);
+    timer = setTimeout(function () {
+      status.textContent = 'Pas de réponse du PC : même Wi-Fi ? Chantonne ouvert ? Rescanne le QR code.';
+    }, 10000);
+  };
+  window.addEventListener('message', function (e) {
+    if (!popup || e.source !== popup || e.origin !== 'http://' + pc.h + (pc.p === '80' ? '' : ':' + pc.p)) return;
+    if (e.data === 'ready') popup.postMessage(take.buffer.slice(0), e.origin);
+    else {
+      clearTimeout(timer);
+      status.textContent = e.data === 'sent' ? 'Prise envoyée ! Regarde Chantonne' : "L'envoi a échoué, rescanne le QR code";
+    }
+  });
+})();
+</script>
+</body>
+</html>

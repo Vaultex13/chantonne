@@ -12,6 +12,9 @@ public:
         .withOutput("Sortie", juce::AudioChannelSet::stereo(), true))
     {
         phone.downloadUrl = juce::String("https://github.com/") + CHANTONNE_REPO + "/releases/latest/download/Chantonne.apk";
+        const juce::String repo(CHANTONNE_REPO);
+        phone.pageUrl = "https://" + repo.upToFirstOccurrenceOf("/", false, false).toLowerCase() + ".github.io/"
+                        + repo.fromFirstOccurrenceOf("/", false, false) + "/";
         phone.onTake = [this](std::vector<float>&& take)
         {
             { const std::lock_guard<std::mutex> guard(takeLock); pendingTake = std::move(take); }
@@ -25,12 +28,20 @@ public:
     int phoneTakes = 0;
 
     // Reglages (lus et ecrits par l'interface uniquement)
-    int key = 12, scale = 1, correction = h2m::medium, rhythm = 1;   // key 12 : automatique
-    int mode = 0, kickGrid = 6;                                      // mode 1 : KickRoll ; grille 6 : 1/6 beat
+    int key = 12, scale = 1, correction = h2m::medium, rhythm = 6;   // key 12 : automatique
+    int mode = 0, kickGrid = 5;                                      // mode 1 : KickRoll ; grille 5 : 1/6 beat, 6 : 1/4 beat
     double strength = 1.0, userBpm = 0.0, latencyMs = 0.0;           // userBpm 0 : celui du projet
     std::atomic<bool> metronome { false };
     std::atomic<int> countIn { 0 };          // temps restants avant le debut de la prise
     bool takeIsKick = false;
+    bool quantize = true;
+
+    // Pas de la grille en temps (noires), avec les noms de FL Studio.
+    double grid() const
+    {
+        static const double steps[] = { 1.0 / 24, 1.0 / 16, 1.0 / 12, 1.0 / 8, 0.25, 1.0 / 6, 0.25, 1.0 / 3, 0.5, 1.0, 4.0 };
+        return steps[juce::jlimit(0, 10, takeIsKick ? kickGrid : rhythm)];
+    }
 
     using Notes = std::vector<h2m::Note>;
     std::vector<Notes> undoStack, redoStack;
@@ -268,20 +279,16 @@ public:
 
     std::vector<h2m::Event> events() const
     {
-        static const double grids[] = { 0.0, 1.0, 0.5, 0.25, 1.0 / 3.0, 1.0 / 6.0 };
-        // Valeurs de snap de FL Studio, en temps.
-        static const double kickGrids[] = { 0.0, 1.0 / 24.0, 1.0 / 16.0, 1.0 / 12.0, 1.0 / 8.0, 0.25,
-                                            1.0 / 6.0, 0.25, 1.0 / 3.0, 0.5, 1.0, 4.0 };
         // Le recalage compense le retard du micro quand on suit le metronome.
         const double late = offsetBeats >= 0 ? latencyMs / 1000.0 : 0.0;
         auto shifted = notes;
         for (auto& n : shifted) { n.start = juce::jmax(0.0, n.start - late); n.end = juce::jmax(n.start + 0.01, n.end - late); }
         if (takeIsKick)
-            return h2m::arrangeHits(shifted, bpm, offsetBeats, kickGrids[juce::jlimit(0, 11, kickGrid)], strength);
+            return h2m::arrangeHits(shifted, bpm, offsetBeats, quantize ? grid() : 0.0, strength);
         int k = 0;
         bool minor = false;
         detectedKey(k, minor);
-        return h2m::arrange(shifted, bpm, offsetBeats, k, minor, correction, grids[juce::jlimit(0, 5, rhythm)], strength);
+        return h2m::arrange(shifted, bpm, offsetBeats, k, minor, correction, quantize ? grid() : 0.0, strength);
     }
 
     juce::File writeMidi() const
@@ -318,6 +325,7 @@ public:
             out.writeDouble(n.start); out.writeDouble(n.end);
             out.writeFloat(n.pitch); out.writeFloat(n.level); out.writeInt(n.manual);
         }
+        out.writeInt(quantize ? 1 : 0);
     }
     void setStateInformation(const void* data, int size) override
     {
@@ -336,6 +344,15 @@ public:
             n.start = in.readDouble(); n.end = in.readDouble();
             n.pitch = in.readFloat(); n.level = in.readFloat(); n.manual = in.readInt();
             notes.push_back(n);
+        }
+        if (! in.isExhausted()) quantize = in.readInt() != 0;
+        else
+        {
+            // projet enregistre avec la version precedente : anciennes listes de grilles
+            static const int old[] = { 6, 9, 8, 6, 7, 5 };
+            quantize = rhythm != 0 && kickGrid != 0;
+            rhythm = old[juce::jlimit(0, 5, rhythm)];
+            kickGrid = juce::jlimit(0, 10, kickGrid - 1);
         }
         received = ! notes.empty();
         undoStack.clear(); redoStack.clear();

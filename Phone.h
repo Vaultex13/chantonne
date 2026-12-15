@@ -6,7 +6,7 @@ class PhoneServer : private juce::Thread
 {
 public:
     std::function<void(std::vector<float>&&)> onTake;   // appele depuis le thread reseau
-    juce::String downloadUrl;
+    juce::String downloadUrl, pageUrl;   // appli Android (secours) et page web
 
     PhoneServer() : juce::Thread("Chantonne telephone") {}
     ~PhoneServer() override { stop(); }
@@ -45,6 +45,11 @@ public:
     }
 
     bool running() const { return isThreadRunning(); }
+
+    juce::String webUrl(const juce::String& ip) const
+    {
+        return pageUrl + "#h=" + ip + "&p=" + juce::String(port) + "&c=" + code;
+    }
 
     static juce::StringArray addresses()
     {
@@ -114,6 +119,27 @@ private:
         const auto path = first.fromFirstOccurrenceOf(" ", false, false).upToFirstOccurrenceOf(" ", false, false);
 
         if (! path.endsWith("?c=" + code)) { reply(s, "403 Forbidden", "Code incorrect"); return; }
+
+        // Onglet relais : recoit le son de la page web (HTTPS) et le depose ici.
+        if (method == "GET" && path.startsWith("/relay?"))
+        {
+            const auto origin = pageUrl.upToFirstOccurrenceOf("://", true, false)
+                              + pageUrl.fromFirstOccurrenceOf("://", false, false).upToFirstOccurrenceOf("/", false, false);
+            reply(s, "200 OK",
+                "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Chantonne</title>"
+                "<body style='font-family:sans-serif;background:#14052e;color:#fff;text-align:center;padding:48px;font-size:22px'>"
+                "<p id=m>Envoi au PC&hellip;</p><script>"
+                "var o='" + origin + "',m=document.getElementById('m');"
+                "if(!window.opener)m.textContent='Ouvre cet envoi depuis la page Chantonne.';"
+                "addEventListener('message',function(e){"
+                "if(e.source!==window.opener||e.origin!==o||!(e.data instanceof ArrayBuffer))return;"
+                "fetch('/take?c=" + code + "',{method:'POST',body:e.data}).then(function(r){"
+                "m.textContent=r.ok?'Prise envoy\u00e9e !':'Refus\u00e9e par le PC';"
+                "window.opener.postMessage(r.ok?'sent':'error',o);if(r.ok)setTimeout(function(){close()},900);})"
+                ".catch(function(){m.textContent='PC introuvable';window.opener.postMessage('error',o);});});"
+                "if(window.opener)window.opener.postMessage('ready',o);</script>");
+            return;
+        }
 
         if (method == "GET" && path.startsWith("/p?"))
         {

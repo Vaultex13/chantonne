@@ -226,18 +226,24 @@ struct ConnectPanel : juce::Component
         }
         const auto ip = ips[address % ips.size()];
         const int half = getWidth() / 2;
-        g.setFont(16.0f);
-        g.drawText(utf("1. Installer l'appli"), 0, 62, half, 24, juce::Justification::centred);
-        g.drawText(utf("2. Associer \xc3\xa0 ce PC"), half, 62, half, 24, juce::Justification::centred);
-        drawQr(g, proc.phone.downloadUrl, { (half - 290) / 2, 94, 290, 290 });
-        drawQr(g, proc.phone.pairUrl(ip), { half + (half - 290) / 2, 94, 290, 290 });
+        g.setFont(juce::Font(juce::FontOptions(17.0f, juce::Font::bold)));
+        g.drawText(utf("Page web (iPhone et Android)"), 0, 62, half + 90, 24, juce::Justification::centred);
+        drawQr(g, proc.phone.webUrl(ip), { (half + 90 - 320) / 2, 94, 320, 320 });
+        g.setColour(t.text.withAlpha(0.7f));
+        g.setFont(14.0f);
+        g.drawText(utf("Secours : appli Android"), half + 90, 110, half - 100, 20, juce::Justification::centred);
+        drawQr(g, proc.phone.downloadUrl, { half + 90 + (half - 100 - 130) / 2, 138, 130, 130 });
+        drawQr(g, proc.phone.pairUrl(ip), { half + 90 + (half - 100 - 130) / 2, 274, 130, 130 });
+        g.setColour(t.text.withAlpha(0.7f));
+        g.drawText(utf("a. installer"), half + 90, 252, half - 100, 18, juce::Justification::centred);
+        g.drawText(utf("b. associer"), half + 90, 406, half - 100, 18, juce::Justification::centred);
         g.setColour(t.text);
         g.setFont(14.0f);
         g.drawText(utf("M\xc3\xaame Wi-Fi pour le t\xc3\xa9l\xc3\xa9phone et le PC.  Adresse : ") + ip,
-                   0, 396, getWidth(), 22, juce::Justification::centred);
+                   0, 430, getWidth(), 22, juce::Justification::centred);
         g.drawText(utf(proc.phoneTakes > 0 ? "\xe2\x9c\x93 Prise re\xc3\xa7ue ! Ferme ce panneau pour la voir"
                                            : "En attente d'une prise..."),
-                   0, 422, getWidth(), 22, juce::Justification::centred);
+                   0, 456, getWidth(), 22, juce::Justification::centred);
     }
 };
 
@@ -260,10 +266,15 @@ public:
         const char* noteNames[] = { "Do", "Do#", "R\xc3\xa9", "R\xc3\xa9#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si" };
         for (int i = 0; i < 12; ++i) key.addItem(utf(noteNames[i]), i + 1);
         key.addItem("Auto", 13);
-        kickGrid.addItemList({ "(none)", "1/6 step", "1/4 step", "1/3 step", "1/2 step", "Step",
-                               "1/6 beat", "1/4 beat", "1/3 beat", "1/2 beat", "Beat", "Bar" }, 1);
+        const juce::StringArray snaps { "1/6 step", "1/4 step", "1/3 step", "1/2 step", "Step",
+                                        "1/6 beat", "1/4 beat", "1/3 beat", "1/2 beat", "Beat", "Bar" };
+        rhythm.addItemList(snaps, 1);
+        kickGrid.addItemList(snaps, 1);
+
+        addAndMakeVisible(quantize);
+        quantize.onClick = [this] { proc.quantize = ! proc.quantize; refresh(); };
+
         scale.addItemList({ "Majeur", "Mineur" }, 1);
-        rhythm.addItemList({ "Rythme libre", "1/4", "1/8", "1/16", "Triolets 1/8", "Triolets 1/16" }, 1);
         for (int i = 0; i < 4; ++i) themes.addItem(utf(themeAt(i).name), i + 1);
 
         auto setup = [this](juce::ComboBox& box, int& value)
@@ -290,27 +301,37 @@ public:
         redo.onClick = [this] { proc.redo(); refresh(); };
 
         addAndMakeVisible(metronome);
-        metronome.setButtonText(utf("M\xc3\xa9tronome"));
+        metronome.setButtonText(utf("M\xc3\xa9tronome + d\xc3\xa9""compte"));
         metronome.onClick = [this] { proc.metronome = metronome.getToggleState(); };
 
         auto bar = [this](juce::Slider& s)
         {
             addAndMakeVisible(s);
-            s.setTextBoxStyle(juce::Slider::TextBoxRight, false, 100, 22);
+            s.setTextBoxStyle(juce::Slider::TextBoxRight, false, 82, 22);
         };
         bar(tempo);
         tempo.setRange(39, 260, 1);
-        tempo.textFromValueFunction = [](double v) { return v < 40 ? juce::String("BPM projet") : juce::String((int) v) + " BPM"; };
+        tempo.textFromValueFunction = [](double v) { return v < 40 ? juce::String("Projet") : juce::String((int) v); };
         tempo.valueFromTextFunction = [](const juce::String& t) { return t.getDoubleValue(); };
         tempo.onValueChange = [this] { proc.userBpm = tempo.getValue() < 40 ? 0.0 : tempo.getValue(); };
+        addAndMakeVisible(calibrate);
+        calibrate.setButtonText("Calibrer");
+        calibrate.setTooltip("Enregistre un son sur chaque clic, puis appuie ici");
+        calibrate.onClick = [this]
+        {
+            const double ms = h2m::measureLatency(proc.notes, proc.bpm);
+            if (ms >= 0 && proc.offsetBeats >= 0) { proc.latencyMs = std::round(ms); sync(); refresh(); }
+            else juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Calibrer",
+                utf("Active le m\xc3\xa9tronome, enregistre un son court sur chaque clic (au moins 4), puis appuie sur Calibrer."), "OK", this);
+        };
         bar(latency);
         latency.setRange(0, 200, 1);
-        latency.textFromValueFunction = [](double v) { return "retard " + juce::String((int) v) + " ms"; };
+        latency.textFromValueFunction = [](double v) { return juce::String((int) v) + " ms"; };
         latency.valueFromTextFunction = [](const juce::String& t) { return t.retainCharacters("0123456789").getDoubleValue(); };
         latency.onValueChange = [this] { proc.latencyMs = latency.getValue(); refresh(); };
         sync();
 
-        const char* modes[] = { "Juste : off", "Juste : medium", "Juste : hard" };
+        const char* modes[] = { "Off", "Medium", "Hard" };
         for (int i = 0; i < 3; ++i)
         {
             correction[i].setButtonText(modes[i]);
@@ -321,8 +342,8 @@ public:
         addAndMakeVisible(strength);
         strength.setRange(0, 100, 1);
         strength.setValue(proc.strength * 100.0, juce::dontSendNotification);
-        strength.setTextValueSuffix(" % calage");
-        strength.setTextBoxStyle(juce::Slider::TextBoxRight, false, 100, 22);
+        strength.setTextValueSuffix(" %");
+        strength.setTextBoxStyle(juce::Slider::TextBoxRight, false, 60, 22);
         strength.onValueChange = [this] { proc.strength = strength.getValue() / 100.0; refresh(); };
 
         addAndMakeVisible(listen);
@@ -353,7 +374,7 @@ public:
         juce::Random random(7);
         for (auto& p : particles) p = { random.nextFloat(), random.nextFloat(), random.nextFloat() };
 
-        setSize(760, 600);
+        setSize(900, 640);
         refresh();
         startTimerHz(30);
     }
@@ -420,27 +441,53 @@ public:
 
     void resized() override
     {
-        themes.setBounds(getWidth() - 176, 12, 164, 28);
-        connect.setBounds(getWidth() - 332, 12, 146, 28);
+        themes.setBounds(getWidth() - 176, 12, 164, 30);
+        connect.setBounds(getWidth() - 340, 12, 154, 30);
         panel.setBounds(getLocalBounds());
-        record.setBounds(12, 66, 150, 150);
-        const int x = 180, right = getWidth() - 208;
-        for (int i = 0; i < 2; ++i) modes2[i].setBounds(x + i * 116, 52, 112, 30);
-        undo.setBounds(right, 52, 96, 30);
-        redo.setBounds(right + 100, 52, 96, 30);
-        key.setBounds(x, 92, 80, 30);
-        scale.setBounds(x + 86, 92, 104, 30);
-        rhythm.setBounds(x + 196, 92, 152, 30);
-        kickGrid.setBounds(x, 92, 190, 30);
-        listen.setBounds(right, 92, 196, 30);
-        for (int i = 0; i < 3; ++i) correction[i].setBounds(x + i * 116, 132, 112, 30);
-        follow.setBounds(right, 132, 196, 30);
-        strength.setBounds(x, 172, 348, 28);
-        metronome.setBounds(x, 210, 130, 30);
-        tempo.setBounds(x + 134, 211, 214, 28);
-        latency.setBounds(right - 20, 211, 216, 28);
-        roll = { 12, 252, getWidth() - 24, 284 };
-        drag.setBounds(12, 544, getWidth() - 24, 46);
+        for (int i = 0; i < 2; ++i) modes2[i].setBounds(220 + i * 112, 12, 108, 30);
+
+        recordCard = { 12, 54, 160, 208 };
+        notesCard = { 180, 54, 250, 208 };
+        quantCard = { 438, 54, 250, 208 };
+        tempoCard = { 696, 54, 192, 208 };
+
+        record.setBounds(20, 76, 144, 144);
+        listen.setBounds(22, 224, 140, 30);
+
+        key.setBounds(250, 86, 168, 30);
+        scale.setBounds(250, 122, 168, 30);
+        for (int i = 0; i < 3; ++i) correction[i].setBounds(192 + i * 76, 180, 74, 30);
+        follow.setBounds(186, 222, 238, 30);
+
+        quantize.setBounds(450, 84, 226, 46);
+        rhythm.setBounds(510, 140, 166, 30);
+        kickGrid.setBounds(510, 140, 166, 30);
+        strength.setBounds(446, 196, 232, 28);
+
+        metronome.setBounds(704, 82, 176, 30);
+        tempo.setBounds(704, 134, 176, 28);
+        latency.setBounds(704, 186, 176, 26);
+        calibrate.setBounds(806, 160, 74, 24);
+        undo.setBounds(704, 222, 86, 30);
+        redo.setBounds(794, 222, 86, 30);
+
+        roll = { 12, 270, getWidth() - 24, 306 };
+        drag.setBounds(12, 584, getWidth() - 24, 46);
+    }
+
+    void paintCard(juce::Graphics& g, juce::Rectangle<int> card, const juce::String& title)
+    {
+        const auto& t = skin.t();
+        const auto r = card.toFloat();
+        g.setColour(t.panel);
+        g.fillRoundedRectangle(r, t.corner + 2.0f);
+        g.setColour(t.accent.withAlpha(0.45f));
+        g.drawRoundedRectangle(r, t.corner + 2.0f, 1.0f);
+        g.setColour(t.accent);
+        g.fillRoundedRectangle(r.getX() + 12, r.getY() + 9, 4.0f, 14.0f, 2.0f);
+        g.setColour(t.text);
+        g.setFont(juce::Font(juce::FontOptions(13.0f, juce::Font::bold)));
+        g.drawText(title, card.getX() + 22, card.getY() + 7, card.getWidth() - 30, 18, juce::Justification::centredLeft);
     }
 
     void paint(juce::Graphics& g) override
@@ -449,8 +496,33 @@ public:
         paintBackground(g);
 
         g.setColour(proc.theme == 3 || proc.theme == 2 ? t.text : t.accent2);
-        g.setFont(juce::Font(juce::FontOptions(26.0f, juce::Font::bold)));
-        g.drawText("CHANTONNE", 16, 10, 300, 32, juce::Justification::centredLeft);
+        g.setFont(juce::Font(juce::FontOptions(28.0f, juce::Font::bold)));
+        g.drawText("CHANTONNE", 16, 10, 200, 32, juce::Justification::centredLeft);
+
+        const bool kick = proc.mode == 1;
+        paintCard(g, recordCard, "PRISE");
+        paintCard(g, notesCard, kick ? "KICKROLL" : "NOTES");
+        paintCard(g, quantCard, "QUANTIZE");
+        paintCard(g, tempoCard, "TEMPO");
+
+        g.setColour(t.text.withAlpha(0.75f));
+        g.setFont(13.0f);
+        auto label = [&](const char* text, int x, int y, int w) { g.drawText(utf(text), x, y, w, 30, juce::Justification::centredLeft); };
+        if (kick)
+        {
+            g.drawFittedText(utf("Bruits de bouche courts.\nPas de hauteur : chaque coup devient un kick (C5)."),
+                             192, 90, 226, 90, juce::Justification::centred, 4);
+        }
+        else
+        {
+            label("Tonalit\xc3\xa9", 192, 86, 60);
+            label("Gamme", 192, 122, 60);
+            label("Justesse", 192, 153, 120);
+        }
+        label("Grille", 452, 140, 56);
+        label("Force du calage", 452, 172, 160);
+        label("BPM", 708, 109, 100);
+        label("Retard micro", 708, 157, 96);
 
         g.setColour(t.panel);
         g.fillRoundedRectangle(roll.toFloat(), t.corner);
@@ -462,8 +534,9 @@ public:
         if (proc.isRecording()) { if (proc.mode == 1) paintHits(g); else paintLive(g); }
         else if (shown.empty())
         {
+            boxes.clear();
             g.setColour(t.text.withAlpha(0.6f));
-            g.setFont(16.0f);
+            g.setFont(18.0f);
             g.drawText(utf(proc.recordedSeconds() > 0 ? "Aucune note d\xc3\xa9tect\xc3\xa9""e : v\xc3\xa9rifie le micro"
                                                       : "Clique sur le micro et chantonne"),
                        roll, juce::Justification::centred);
@@ -492,7 +565,7 @@ private:
 
         if (proc.theme == 0)   // soleil et grille retro
         {
-            const float horizon = h * 0.36f;
+            const float horizon = h * 0.42f;
             g.setGradientFill(juce::ColourGradient(juce::Colour(0xffffd23f), 0, horizon - 110, t.accent, 0, horizon, false));
             {
                 juce::Graphics::ScopedSaveState save(g);
@@ -628,7 +701,13 @@ private:
     void paintNotes(juce::Graphics& g)
     {
         const auto& t = skin.t();
-        const auto r = roll.toFloat().reduced(8.0f);
+        auto area = roll.toFloat().reduced(8.0f);
+        const float ruler = area.getY();
+        area.removeFromTop(18.0f);
+        area.removeFromBottom(18.0f);
+        const float keys = area.getX();
+        area.removeFromLeft(44.0f);
+        const auto r = area;
         int low = 127, high = 0;
         float total = 4.0f;
         for (auto& v : shown) { low = juce::jmin(low, v.target); high = juce::jmax(high, v.target); total = juce::jmax(total, v.end); }
@@ -643,9 +722,42 @@ private:
         if (grabbed >= 0) beatW = frozenBeatW;
         beatWidth = beatW;
 
-        g.setColour(t.text.withAlpha(0.09f));
+        // touches et lignes horizontales
+        const int top = (int) std::ceil(middle + r.getHeight() * 0.5f / rowH), bottom = (int) std::floor(middle - r.getHeight() * 0.5f / rowH);
+        for (int p = bottom; p <= top; ++p)
+        {
+            const float y = r.getCentreY() - ((float) p - middle) * rowH - rowH * 0.5f;
+            if (y < r.getY() - 1 || y + rowH > r.getBottom() + 1) continue;
+            const int n = ((p % 12) + 12) % 12;
+            const bool black = n == 1 || n == 3 || n == 6 || n == 8 || n == 10;
+            if (black) { g.setColour(t.text.withAlpha(0.05f)); g.fillRect(r.getX(), y, r.getWidth(), rowH); }
+            g.setColour(black ? juce::Colour(0xff25252b) : juce::Colour(0xffe9e9ee));
+            g.fillRect(keys, y, 38.0f, rowH - 1.0f);
+            if (rowH >= 11 && ! proc.takeIsKick)
+            {
+                g.setColour(black ? juce::Colours::white : juce::Colour(0xff25252b));
+                g.setFont(juce::jmin(11.0f, rowH - 2.0f));
+                g.drawText(noteName(p), juce::Rectangle<float>(keys + 2, y, 34.0f, rowH - 1.0f), juce::Justification::centredRight);
+            }
+        }
+        // grille : pas de quantize, temps, mesures
+        double step = proc.quantize ? proc.grid() : 1.0;
+        while (step * beatW < 6.0f) step *= 2.0;
+        g.setColour(t.text.withAlpha(0.07f));
+        for (double b = 0; b <= total + 0.001; b += step) g.fillRect(r.getX() + (float) b * beatW, r.getY(), 1.0f, r.getHeight());
         for (int b = 0; b <= (int) total; ++b)
-            g.drawVerticalLine((int) (r.getX() + (float) b * beatW), r.getY(), r.getBottom());
+        {
+            const bool bar = b % 4 == 0;
+            const float x = r.getX() + (float) b * beatW;
+            g.setColour(t.text.withAlpha(bar ? 0.45f : 0.2f));
+            g.fillRect(x, r.getY(), 1.0f, r.getHeight());
+            if (bar)
+            {
+                g.setColour(t.text.withAlpha(0.8f));
+                g.setFont(12.0f);
+                g.drawText(juce::String(b / 4 + 1), (int) x + 3, (int) ruler, 30, 16, juce::Justification::centredLeft);
+            }
+        }
 
         const double head = proc.playBeat.load();
         for (auto& v : shown)
@@ -720,6 +832,10 @@ private:
         key.setVisible(! kick); scale.setVisible(! kick); rhythm.setVisible(! kick);
         for (auto& c : correction) c.setVisible(! kick);
         kickGrid.setVisible(kick);
+        rhythm.setVisible(! kick);
+        quantize.setButtonText(proc.quantize ? "QUANTIZE : ON" : "QUANTIZE : OFF");
+        quantize.setToggleState(proc.quantize, juce::dontSendNotification);
+        strength.setEnabled(proc.quantize);
         scale.setEnabled(proc.key < 12);
         for (int i = 0; i < 3; ++i) correction[i].setToggleState(proc.correction == i, juce::dontSendNotification);
         const bool has = ! proc.isRecording() && ! proc.notes.empty();
@@ -763,7 +879,7 @@ private:
     RecordButton record { skin };
     DragZone drag { skin };
     juce::ComboBox key, scale, rhythm, themes;
-    juce::TextButton correction[3], listen, connect, modes2[2], undo, redo;
+    juce::TextButton correction[3], listen, connect, modes2[2], undo, redo, quantize, calibrate;
     juce::ComboBox kickGrid;
     juce::ToggleButton metronome;
     juce::Slider tempo, latency;
@@ -777,7 +893,7 @@ private:
     ConnectPanel panel { proc, skin };
     juce::Slider strength;
     juce::ToggleButton follow;
-    juce::Rectangle<int> roll;
+    juce::Rectangle<int> roll, recordCard, notesCard, quantCard, tempoCard;
     std::vector<View> shown;
     std::vector<float> trail;
     std::vector<juce::Rectangle<float>> boxes;

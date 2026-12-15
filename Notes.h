@@ -205,6 +205,33 @@ inline std::vector<Note> detect(const float* audio, int numSamples, double sampl
         ++i;
     }
 
+    // Debut precis : on repere la montee du volume autour du debut trouve par la hauteur.
+    {
+        const int step = std::max(1, (int) (rate * 0.0025));
+        std::vector<float> env;
+        for (int pos = 0; pos + 2 * step <= (int) x.size(); pos += step)
+        {
+            double e = 0.0;
+            for (int i = pos; i < pos + 2 * step; ++i) e += (double) x[(size_t) i] * x[(size_t) i];
+            env.push_back((float) std::sqrt(e / (2 * step)));
+        }
+        const double frame = step / rate;
+        for (size_t n = 0; n < notes.size() && ! env.empty(); ++n)
+        {
+            const double floorTime = n > 0 ? notes[n - 1].start + 0.05 : 0.0;
+            const int from = std::max(0, (int) (std::max(floorTime, notes[n].start - 0.09) / frame));
+            const int to = std::min((int) env.size() - 1, (int) ((notes[n].start + 0.07) / frame));
+            if (to - from < 4) continue;
+            const int low = (int) (std::min_element(env.begin() + from, env.begin() + from + (to - from) * 2 / 3) - env.begin());
+            const float bottom = env[(size_t) low], top = *std::max_element(env.begin() + low, env.begin() + to + 1);
+            if (top < 2.0f * bottom) continue;   // pas d'attaque nette (notes liees)
+            int i = low;
+            while (i < to && env[(size_t) i] < bottom + 0.3f * (top - bottom)) ++i;
+            notes[n].start = std::min(i * frame, notes[n].end - 0.05);
+            if (n > 0 && notes[n - 1].end > notes[n].start) notes[n - 1].end = notes[n].start;
+        }
+    }
+
     // Si tout est chante un peu haut ou un peu bas de la meme facon, on recale l'ensemble.
     if (notes.size() >= 3)
     {
@@ -243,6 +270,37 @@ inline int correct(float pitch, double seconds, int key, bool minor, int mode)
     return a ? above : below;
 }
 
+// Decalage commun a toute la prise par rapport a la grille (micro en retard, depart approximatif).
+inline double phaseShift(const std::vector<Note>& notes, double perSec, double shift, double offsetBeats,
+                         double grid, double strength)
+{
+    if (grid <= 0 || strength <= 0 || notes.size() < 3) return 0.0;
+    // Avec metronome ou FL en lecture, les temps sont connus : seul le reglage "retard" decale.
+    if (offsetBeats >= 0) return 0.0;
+    const double unit = grid;
+    double cx = 0.0, cy = 0.0;
+    for (auto& n : notes)
+    {
+        const double angle = 2.0 * 3.14159265358979 * (n.start * perSec + shift) / unit;
+        cx += std::cos(angle); cy += std::sin(angle);
+    }
+    if (std::hypot(cx, cy) < 0.35 * (double) notes.size()) return 0.0;
+    return -std::atan2(cy, cx) / (2.0 * 3.14159265358979) * unit;
+}
+
+// Retard moyen (ms) d'une prise ou chaque son a ete fait sur un clic du metronome.
+inline double measureLatency(const std::vector<Note>& notes, double bpm)
+{
+    if (notes.size() < 4) return -1.0;
+    std::vector<float> late;
+    for (auto& n : notes)
+    {
+        const double beats = n.start * bpm / 60.0;
+        late.push_back((float) ((beats - std::round(beats)) * 60000.0 / bpm));
+    }
+    return std::max(0.0, std::min(200.0, (double) median(late)));
+}
+
 // grid = duree d'un pas en noires (0 = libre) ; strength de 0 a 1.
 // offsetBeats = position dans la mesure au debut de l'enregistrement (< 0 si FL etait a l'arret).
 inline std::vector<Event> arrange(const std::vector<Note>& notes, double bpm, double offsetBeats,
@@ -251,7 +309,8 @@ inline std::vector<Event> arrange(const std::vector<Note>& notes, double bpm, do
     std::vector<Event> out;
     if (notes.empty()) return out;
     const double perSec = bpm / 60.0;
-    const double shift = offsetBeats >= 0 ? offsetBeats : -notes.front().start * perSec;
+    double shift = offsetBeats >= 0 ? offsetBeats : -notes.front().start * perSec;
+    shift += phaseShift(notes, perSec, shift, offsetBeats, grid, strength);
 
     float loudest = 0.0f;
     for (auto& n : notes) loudest = std::max(loudest, n.level);
@@ -326,7 +385,8 @@ inline std::vector<Event> arrangeHits(const std::vector<Note>& notes, double bpm
     std::vector<Event> out;
     if (notes.empty()) return out;
     const double perSec = bpm / 60.0;
-    const double shift = offsetBeats >= 0 ? offsetBeats : -notes.front().start * perSec;
+    double shift = offsetBeats >= 0 ? offsetBeats : -notes.front().start * perSec;
+    shift += phaseShift(notes, perSec, shift, offsetBeats, grid, strength);
     float loudest = 0.0f;
     for (auto& n : notes) loudest = std::max(loudest, n.level);
     const double length = grid > 0 ? std::min(grid, 0.25) : 0.125;
